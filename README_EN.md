@@ -1,5 +1,8 @@
 # CyuClear User Guide
 
+> [!NOTE]
+> Source code in this GitHub repository is archived at `1.5.1` and will no longer receive updates here; for future releases, downloads, and documentation, please visit CyuCloud Nexu: `https://nexu.cyucloud.cn/`
+
 CyuClear cleans ground item drops and excess entities on Minecraft servers, providing scheduled batch cleanup, void bin retrieval, batch rollback recovery, drop grace protection, per-chunk density limits, hotspot tracking, and cross-server cluster sync
 
 ---
