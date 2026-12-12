@@ -1,0 +1,76 @@
+# CyuClear Hotspot Detail Menu (see menus/main.yml for syntax)
+
+title: "<gradient:#58C7FF:#7DE2B8><bold>CyuClear</bold></gradient> <dark_gray>|</dark_gray> <gray>{world} {x},{z}</gray>"
+layout:
+  - "#########"
+  - "#***I***#"
+  - "#*******#"
+  - "#C#T#R#BX"
+items:
+  "#":
+    material: LIGHT_BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: " "
+  "I":
+    material: CLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lChunk Info"
+    lore:
+      - "&#8A96A8View load status and cleanup history"
+  "T":
+    material: ENDER_PEARL
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lTeleport to Chunk"
+    lore:
+      - "&#8A96A8Safely teleport to chunk center"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to teleport"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "R":
+    material: REDSTONE_BLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&lClear Throttle"
+    lore:
+      - "&#8A96A8Lift temporary spawn throttle on chunk"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to lift"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "C":
+    material: HOPPER
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#FBBF24&lClean This Chunk"
+    lore:
+      - "&#8A96A8Clean enabled targets in this chunk now"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to clean"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "B":
+    material: CYAN_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#7DD3FC&l‹ Back"
+    lore:
+      - "&#8A96A8Return to hotspot list"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "X":
+    material: RED_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&lClose"
+    lore:
+      - "&#8A96A8Close current menu"
+    actions:
+      - "[sound] BLOCK_CHEST_CLOSE"
+      - "[close]"

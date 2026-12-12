@@ -15,6 +15,14 @@ object ActivationReminder {
         PlayerMessageDispatcher.send(player, Language.get("startup-disabled-admin"))
     }
 
+    fun onPlayerQuit(playerId: UUID) {
+        notifiedPlayers.remove(playerId)
+    }
+
+    fun clear() {
+        notifiedPlayers.clear()
+    }
+
     fun reset() {
         notifiedPlayers.clear()
     }

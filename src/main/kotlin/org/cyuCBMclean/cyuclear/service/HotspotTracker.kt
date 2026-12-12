@@ -38,8 +38,21 @@ object HotspotTracker {
         val cleanedItems: Long,
         val cleanedEntities: Long,
         val lastProcessMillis: Long,
-        val breakerUntil: Long
-    )
+        val breakerUntil: Long,
+        val hasBreakdown: Boolean = false,
+        val breakdownItems: Int = 0,
+        val breakdownXpOrbs: Int = 0,
+        val breakdownVehicles: Int = 0,
+        val breakdownMobs: Int = 0
+    ) {
+        fun breakdownText(): String {
+            return if (org.cyuCBMclean.cyuclear.config.Language.isEnglish) {
+                "Items $breakdownItems | XP $breakdownXpOrbs | Vehicles $breakdownVehicles | Mobs $breakdownMobs"
+            } else {
+                "掉落物 $breakdownItems | 经验球 $breakdownXpOrbs | 载具 $breakdownVehicles | 生物 $breakdownMobs"
+            }
+        }
+    }
 
     data class Summary(
         val total: Int,
@@ -72,6 +85,11 @@ object HotspotTracker {
         var entityWindowCount = 0
         var itemTriggerRate = 0
         var entityTriggerRate = 0
+        var hasBreakdown = false
+        var breakdownItems = 0
+        var breakdownXpOrbs = 0
+        var breakdownVehicles = 0
+        var breakdownMobs = 0
     }
 
     private val records = ConcurrentHashMap<Key, Record>()
@@ -119,9 +137,14 @@ object HotspotTracker {
         chunkZ: Int,
         removedItems: Int,
         removedEntities: Int,
-        processNanos: Long
+        processNanos: Long,
+        breakdownItems: Int = 0,
+        breakdownXpOrbs: Int = 0,
+        breakdownVehicles: Int = 0,
+        breakdownMobs: Int = 0,
+        hasBreakdown: Boolean = false
     ) {
-        if (!Settings.hotspotEnabled) return
+        if (!Settings.hotspotEnabled || records.isEmpty()) return
         val record = records[Key(world, chunkX, chunkZ)] ?: return
         synchronized(record) {
             record.lastSeenAt = System.currentTimeMillis()
@@ -131,6 +154,13 @@ object HotspotTracker {
             record.itemCount = (record.itemCount - removedItems).coerceAtLeast(0)
             record.entityCount = (record.entityCount - removedEntities).coerceAtLeast(0)
             record.lastProcessMillis = (processNanos.coerceAtLeast(0L) / 1_000_000L)
+            if (hasBreakdown) {
+                record.hasBreakdown = true
+                record.breakdownItems = breakdownItems.coerceAtLeast(0)
+                record.breakdownXpOrbs = breakdownXpOrbs.coerceAtLeast(0)
+                record.breakdownVehicles = breakdownVehicles.coerceAtLeast(0)
+                record.breakdownMobs = breakdownMobs.coerceAtLeast(0)
+            }
         }
     }
 
@@ -232,7 +262,12 @@ object HotspotTracker {
                 cleanedItems = record.cleanedItems,
                 cleanedEntities = record.cleanedEntities,
                 lastProcessMillis = record.lastProcessMillis,
-                breakerUntil = record.breakerUntil
+                breakerUntil = record.breakerUntil,
+                hasBreakdown = record.hasBreakdown,
+                breakdownItems = record.breakdownItems,
+                breakdownXpOrbs = record.breakdownXpOrbs,
+                breakdownVehicles = record.breakdownVehicles,
+                breakdownMobs = record.breakdownMobs
             )
         }
     }

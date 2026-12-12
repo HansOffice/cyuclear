@@ -1,5 +1,6 @@
 package org.cyuCBMclean.cyuclear.bridge
 
+import me.clip.placeholderapi.PlaceholderAPI
 import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import org.bukkit.entity.Player
 import org.cyuCBMclean.cyuclear.Cyuclear
@@ -18,6 +19,11 @@ import java.util.Locale
 
 class PapiHook : PlaceholderExpansion() {
 
+    companion object {
+        fun applyPlaceholders(player: Player, text: String): String =
+            PlaceholderAPI.setPlaceholders(player, text)
+    }
+
     override fun getIdentifier(): String = "cyuclear"
 
     override fun getAuthor(): String = "HansOffice"
@@ -27,24 +33,29 @@ class PapiHook : PlaceholderExpansion() {
     override fun persist(): Boolean = true
 
     override fun onPlaceholderRequest(player: Player?, params: String): String {
-        val run = CleanupRunManager.activeSnapshot()
-        return when (params.lowercase(Locale.ROOT)) {
+        val key = params.lowercase(Locale.ROOT)
+        if (key.startsWith("run_")) {
+            val run = CleanupRunManager.activeSnapshot()
+            return when (key) {
+                "run_id" -> run?.id.orEmpty()
+                "run_origin" -> run?.origin?.name?.lowercase(Locale.ROOT).orEmpty()
+                "run_status" -> run?.status?.name?.lowercase(Locale.ROOT) ?: "idle"
+                "run_queued_chunks" -> run?.queuedChunks?.toString() ?: "0"
+                "run_processed_chunks" -> run?.processedChunks?.toString() ?: "0"
+                "run_failed_chunks" -> run?.failedChunks?.toString() ?: "0"
+                "run_scanned_entities" -> run?.scannedEntities?.toString() ?: "0"
+                "run_items" -> run?.removedItems?.toString() ?: "0"
+                "run_entities" -> run?.removedEntities?.toString() ?: "0"
+                else -> ""
+            }
+        }
+        return when (key) {
             "enabled" -> Settings.enabled.toString()
             "active" -> ActivationService.isActive().toString()
             "interval_seconds" -> Settings.intervalSeconds.toString()
             "countdown" -> CountdownTask.remainingSeconds.toString()
             "countdown_text" -> secondsText(CountdownTask.remainingSeconds)
             "is_running" -> WindowScanner.isRunning.toString()
-
-            "run_id" -> run?.id.orEmpty()
-            "run_origin" -> run?.origin?.name?.lowercase(Locale.ROOT).orEmpty()
-            "run_status" -> run?.status?.name?.lowercase(Locale.ROOT) ?: "idle"
-            "run_queued_chunks" -> run?.queuedChunks?.toString() ?: "0"
-            "run_processed_chunks" -> run?.processedChunks?.toString() ?: "0"
-            "run_failed_chunks" -> run?.failedChunks?.toString() ?: "0"
-            "run_scanned_entities" -> run?.scannedEntities?.toString() ?: "0"
-            "run_items" -> run?.removedItems?.toString() ?: "0"
-            "run_entities" -> run?.removedEntities?.toString() ?: "0"
 
             "last_items" -> WindowScanner.lastClearedItems.toString()
             "last_entities" -> WindowScanner.lastClearedEntities.toString()

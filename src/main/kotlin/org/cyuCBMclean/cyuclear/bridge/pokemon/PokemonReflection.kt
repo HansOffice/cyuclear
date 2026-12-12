@@ -59,10 +59,19 @@ object PokemonReflection {
         "getOwnerPlayer",
         "getOwnerTrainer",
         "getOwner",
-        "getOwnerEntity"
+        "getOwnerEntity",
+        "isBattling",
+        "isBusy",
+        "getBattleId",
+        "getBattleController",
+        "battleController",
+        "getTethering",
+        "tethering",
+        "isTotem",
+        "isNoble"
     )
 
-    private val methodCache = ConcurrentHashMap<String, Optional<Method>>()
+    private val methodCache = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Optional<Method>>>()
 
     fun call(target: Any?, methodName: String): Any? {
         if (target == null || methodName !in allowedMethods) return null
@@ -165,8 +174,8 @@ object PokemonReflection {
     }
 
     private fun findZeroArgMethod(clazz: Class<*>, methodName: String): Method? {
-        val key = clazz.name + "#" + methodName
-        return methodCache.computeIfAbsent(key) {
+        val byName = methodCache.computeIfAbsent(clazz) { ConcurrentHashMap() }
+        return byName.computeIfAbsent(methodName) {
             Optional.ofNullable(clazz.methods.firstOrNull { method ->
                 method.name == methodName && method.parameterCount == 0
             })

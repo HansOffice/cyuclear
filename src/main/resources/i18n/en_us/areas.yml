@@ -1,0 +1,107 @@
+# Per-world and 3D region cleanup rules; omit area bounds to apply to the whole world
+# Run /cc doctor anytime to validate syntax and rule conflicts
+
+areas:
+  # Enable per-world and 3D region rule overrides
+  enabled: false
+  rules:
+    # Rule identifier (for display and config reference only)
+    spawn-zone:
+      # Enable this rule
+      enabled: true
+      # Priority; higher numbers match first
+      priority: 100
+      # Target worlds for this rule
+      worlds:
+        - "world"
+      # 3D coordinate bounds; omit this section to cover the entire world
+      area:
+        # Minimum corner coordinates
+        min: { x: -100, y: -64, z: -100 }
+        # Maximum corner coordinates
+        max: { x: 100, y: 320, z: 100 }
+      # Dropped item cleanup rules
+      items:
+        # Mode: inherit (global) / keep-all / clean-all / blacklist (clean except keep) / whitelist (clean only listed) / parallel (both lists)
+        mode: blacklist
+        # Keep list; supports vanilla materials and Mythic/ItemsAdder/Oraxen IDs
+        keep:
+          - "DIAMOND"
+          - "NETHERITE_INGOT"
+        # Clean list; used in whitelist or parallel mode
+        clean:
+          - "COBBLESTONE"
+          - "DIRT"
+        # Item display name filter rules
+        name-rules:
+          # Force clean even when matched by keep rules
+          force-clean: false
+          # Display name keep keywords (supports wildcard *)
+          keep:
+            - "*Relic*"
+          # Display name clean keywords
+          clean:
+            - "*Trash*"
+        # Item lore filter rules
+        lore-rules:
+          # Force clean even when matched by keep rules
+          force-clean: false
+          # Lore keep keywords
+          keep:
+            - "*Soulbound*"
+          # Lore clean keywords
+          clean:
+            - "*Trial*"
+      # Entity cleanup rules
+      entities:
+        # Mode: inherit / keep-all / clean-all / blacklist / whitelist / parallel
+        mode: keep-all
+        # Entity keep list; supports vanilla types and MythicMobs IDs
+        keep:
+          - "VILLAGER"
+          - "IRON_GOLEM"
+        # Entity clean list
+        clean:
+          - "ZOMBIE"
+          - "SKELETON"
+      # Per-region void bin entry policy
+      void-bin:
+        # Scheduled cleanup recovery policy
+        cleanup-recovery:
+          # Mode: inherit (global) / keep-all (allow all into bin) / clean-all (destroy all) / whitelist / blacklist / parallel
+          mode: inherit
+          # Allow-into-bin list
+          keep: []
+          # Destroy-directly list
+          clean: []
+        # Player manual deposit policy
+        player-deposit:
+          # Mode: inherit / keep-all (allow) / clean-all (deny) / whitelist / blacklist / parallel
+          mode: inherit
+          # Allowed deposit list
+          keep: []
+          # Denied deposit list
+          clean: []
+
+    mining-world:
+      enabled: false
+      priority: 50
+      worlds:
+        - "world_nether"
+      items:
+        mode: clean-all
+        keep: []
+        clean: []
+      entities:
+        mode: inherit
+        keep: []
+        clean: []
+      void-bin:
+        cleanup-recovery:
+          mode: inherit
+          keep: []
+          clean: []
+        player-deposit:
+          mode: inherit
+          keep: []
+          clean: []

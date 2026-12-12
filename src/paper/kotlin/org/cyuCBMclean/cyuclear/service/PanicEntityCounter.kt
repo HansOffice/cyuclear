@@ -12,15 +12,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 object PanicEntityCounter {
-    private val entityCountMethod by lazy {
-        runCatching { World::class.java.getMethod("getEntityCount") }.getOrNull()
-    }
 
     fun count(world: World, budget: Int, callback: (Int) -> Unit): PanicCountHandle {
         val limit = budget.coerceAtLeast(1)
-        val estimate = (entityCountMethod?.invoke(world) as? Int) ?: -1
+        val estimate = world.entityCount
         val filtered = (Settings.entityMythicEnabled && Settings.mythicExcludeFromPanicCount) ||
-            (Settings.entityCraftEngineEnabled && Settings.craftEngineExcludeFromPanicCount)
+            (Settings.entityCraftEngineEnabled && Settings.craftEngineExcludeFromPanicCount) ||
+            (Settings.entityPokemonActive && Settings.pokemonExcludeFromPanicCount) ||
+            (Settings.entityModsActive && Settings.modExcludeFromPanicCount)
         if (estimate >= 0 && (!filtered || estimate < limit)) {
             callback(estimate)
             return NoopPanicCountHandle
@@ -36,7 +35,6 @@ object PanicEntityCounter {
         val completed = AtomicBoolean(false)
         val index = AtomicInteger(0)
         val total = AtomicInteger(0)
-        val excludeMythic = Settings.entityMythicEnabled && Settings.mythicExcludeFromPanicCount
         var task: BukkitTask? = null
 
         val runner = Runnable {
@@ -56,7 +54,7 @@ object PanicEntityCounter {
                 processed++
                 val remaining = limit - total.get()
                 if (remaining > 0) {
-                    total.addAndGet(countChunk(chunk, excludeMythic, remaining))
+                    total.addAndGet(countChunk(chunk, filtered, remaining))
                 }
             }
 
@@ -77,9 +75,9 @@ object PanicEntityCounter {
         }
     }
 
-    private fun countChunk(chunk: Chunk, excludeMythic: Boolean, limit: Int): Int {
+    private fun countChunk(chunk: Chunk, filtered: Boolean, limit: Int): Int {
         if (!chunk.isLoaded || limit <= 0) return 0
-        if (!excludeMythic) return minOf(chunk.entities.size, limit)
+        if (!filtered) return minOf(chunk.entities.size, limit)
 
         var count = 0
         for (entity in chunk.entities) {
@@ -92,8 +90,6 @@ object PanicEntityCounter {
     }
 
     private fun shouldCount(entity: Entity): Boolean {
-        return !Settings.entityMythicEnabled ||
-            !Settings.mythicExcludeFromPanicCount ||
-            !EntityUtils.shouldIgnoreForPanicCount(entity)
+        return !EntityUtils.shouldIgnoreForPanicCount(entity)
     }
 }

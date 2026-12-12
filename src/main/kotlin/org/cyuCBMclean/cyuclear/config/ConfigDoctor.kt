@@ -62,20 +62,20 @@ object ConfigDoctor {
         "sounds.yml",
         "lang/zh_cn.yml",
         "lang/en_us.yml",
-        "menu/main.yml",
-        "menu/target.yml",
-        "menu/list.yml",
-        "menu/bin.yml",
-        "menu/deposit-buffer.yml",
-        "menu/admin.yml",
-        "menu/runs.yml",
-        "menu/recovery.yml",
-        "menu/hotspots.yml",
-        "menu/hotspot-detail.yml"
+        "menus/main.yml",
+        "menus/target.yml",
+        "menus/list.yml",
+        "menus/bin.yml",
+        "menus/deposit-buffer.yml",
+        "menus/admin.yml",
+        "menus/runs.yml",
+        "menus/recovery.yml",
+        "menus/hotspots.yml",
+        "menus/hotspot-detail.yml"
     )
 
     private val nonButtonMenuSymbols = mapOf(
-        "menu/hotspot-detail.yml" to setOf('I')
+        "menus/hotspot-detail.yml" to setOf('I')
     )
 
     fun inspect(): Report {
@@ -506,7 +506,7 @@ object ConfigDoctor {
     private fun normalizedEntry(value: String): String = value.trim().lowercase(Locale.ROOT)
 
     private fun inspectMenus(dataFolder: File, findings: MutableList<Finding>) {
-        for (relative in expectedFiles.filter { it.startsWith("menu/") }) {
+        for (relative in expectedFiles.filter { it.startsWith("menus/") }) {
             val config = load(dataFolder, relative, findings) ?: continue
             if (config.contains("rows")) {
                 findings += Finding(Level.WARNING, relative, "rows", "发现旧字段 rows，请删掉")

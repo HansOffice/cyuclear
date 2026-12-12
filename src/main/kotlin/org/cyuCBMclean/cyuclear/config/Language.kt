@@ -15,20 +15,25 @@ object Language {
         val hover: String
     )
 
-    private val messages = HashMap<String, String>()
-    private val fallbackMessages = HashMap<String, String>()
+    @Volatile
+    private var messages: Map<String, String> = emptyMap()
+    @Volatile
+    private var fallbackMessages: Map<String, String> = emptyMap()
+    @Volatile
     private var prefixString = ""
+    @Volatile
     private var config: YamlConfiguration? = null
+    @Volatile
     var currentLanguageCode: String = "zh_cn"
+        private set
+    @Volatile
+    var isEnglish: Boolean = false
         private set
 
     val prefix: String
         get() = prefixString
 
     fun load() {
-        messages.clear()
-        fallbackMessages.clear()
-
         val plugin = Cyuclear.instance
         val dataFolder = plugin.dataFolder
 
@@ -36,40 +41,45 @@ object Language {
         ensureResource("lang/en_us.yml")
 
         val configFile = File(dataFolder, "config.yml")
-        var configuredLang = "zh_cn"
+        var configuredLang = LocaleResources.detectDefaultLanguage()
         if (configFile.exists()) {
             val cfg = YamlConfiguration.loadConfiguration(configFile)
-            configuredLang = cfg.getString("language", "zh_cn")?.trim().orEmpty().ifBlank { "zh_cn" }
+            configuredLang = cfg.getString("language", configuredLang)?.trim().orEmpty().ifBlank { configuredLang }
         }
 
-        currentLanguageCode = normalizeLanguage(configuredLang)
-        loadFallback(currentLanguageCode)
+        val resolvedCode = normalizeLanguage(configuredLang)
+        currentLanguageCode = resolvedCode
+        val nextFallback = buildFallback(resolvedCode)
 
-        val activeFile = ensureResource("lang/$currentLanguageCode.yml")
+        val activeFile = ensureResource("lang/$resolvedCode.yml")
         val loadedConfig = YamlConfiguration.loadConfiguration(activeFile)
         config = loadedConfig
 
-        val rawPrefix = loadedConfig.getString("prefix") ?: fallbackMessages["prefix"] ?: "&8[&bCyuclear&8] &f"
+        val rawPrefix = loadedConfig.getString("prefix") ?: nextFallback["prefix"] ?: "&8[&bCyuclear&8] &f"
         prefixString = ColorUtils.color(rawPrefix)
 
+        val nextMessages = HashMap<String, String>()
         for (key in loadedConfig.getKeys(true)) {
             if (key == "prefix" || !loadedConfig.isString(key)) continue
             val rawStr = loadedConfig.getString(key) ?: continue
-            messages[key] = ColorUtils.color(rawStr)
+            nextMessages[key] = ColorUtils.color(rawStr)
         }
+        fallbackMessages = nextFallback
+        messages = nextMessages
+        isEnglish = computeIsEnglish(resolvedCode, nextMessages, nextFallback)
     }
 
     fun setLanguage(langInput: String, saveToConfig: Boolean = true): Boolean {
-        val normalized = normalizeLanguage(langInput)
+        val rawTrimmed = langInput.trim().lowercase(Locale.ROOT)
+        val normalized = resolveLanguageOrNull(langInput) ?: return false
+        val valueToSave = if (rawTrimmed == "auto") "auto" else normalized
         currentLanguageCode = normalized
 
         if (saveToConfig) {
             val configFile = File(Cyuclear.instance.dataFolder, "config.yml")
             if (configFile.exists()) {
-                val cfg = YamlConfiguration.loadConfiguration(configFile)
-                cfg.set("language", normalized)
                 try {
-                    cfg.save(configFile)
+                    updateLanguageLinePreservingComments(configFile, valueToSave)
                 } catch (ex: Exception) {
                     Cyuclear.instance.logger.warning("无法保存 language 到 config.yml: ${ex.message}")
                     return false
@@ -79,6 +89,38 @@ object Language {
 
         load()
         return true
+    }
+
+    private fun updateLanguageLinePreservingComments(file: File, value: String) {
+        val original = file.readText(StandardCharsets.UTF_8)
+        val hasBom = original.startsWith("\uFEFF")
+        val cleanText = if (hasBom) original.substring(1) else original
+        val newline = if (cleanText.contains("\r\n")) "\r\n" else "\n"
+        val lines = cleanText.split(Regex("\r?\n")).toMutableList()
+        if (lines.isNotEmpty() && lines.last().isEmpty()) lines.removeAt(lines.lastIndex)
+        val keyRegex = Regex("^[\"']?language[\"']?\\s*:")
+        var replaced = false
+        for (i in lines.indices) {
+            val line = lines[i]
+            val trimmed = line.trimStart()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            if (keyRegex.containsMatchIn(line)) {
+                val afterColon = line.substringAfter(':')
+                val comment = afterColon.substringAfter('#', "").takeIf { '#' in afterColon }
+                lines[i] = if (comment == null) {
+                    "language: \"$value\""
+                } else {
+                    "language: \"$value\" #$comment"
+                }
+                replaced = true
+                break
+            }
+        }
+        if (!replaced) {
+            lines.add("language: \"$value\"")
+        }
+        val prefixBom = if (hasBom) "\uFEFF" else ""
+        ConfigFiles.atomicWrite(file, prefixBom + lines.joinToString(newline, postfix = newline))
     }
 
     private fun ensureResource(path: String): File {
@@ -95,47 +137,58 @@ object Language {
         return file
     }
 
-    private fun loadFallback(lang: String) {
+    private fun buildFallback(lang: String): Map<String, String> {
+        val out = HashMap<String, String>()
         val resourcePath = "lang/$lang.yml"
-        val stream = Cyuclear.instance.getResource(resourcePath) ?: Cyuclear.instance.getResource("lang/zh_cn.yml") ?: return
+        val stream = Cyuclear.instance.getResource(resourcePath) ?: Cyuclear.instance.getResource("lang/zh_cn.yml") ?: return out
         InputStreamReader(stream, StandardCharsets.UTF_8).use { reader ->
             val fallbackConfig = YamlConfiguration.loadConfiguration(reader)
             for (key in fallbackConfig.getKeys(true)) {
                 if (!fallbackConfig.isString(key)) continue
                 val rawStr = fallbackConfig.getString(key) ?: continue
-                fallbackMessages[key] = ColorUtils.color(rawStr)
+                out[key] = ColorUtils.color(rawStr)
             }
         }
+        return out
     }
 
-    private fun normalizeLanguage(input: String): String {
+    private val safeLanguageCodeRegex = Regex("^[a-z0-9_-]+$")
+
+    private fun resolveLanguageOrNull(input: String): String? {
         val clean = input.trim().lowercase(Locale.ROOT)
         if (clean == "auto") {
-            val sysLang = Locale.getDefault().language.lowercase(Locale.ROOT)
-            return if (sysLang == "zh") "zh_cn" else "en_us"
+            return LocaleResources.detectDefaultLanguage()
         }
         val standardized = when (clean) {
             "en", "en-us", "english", "us" -> "en_us"
             "zh", "zh-cn", "chinese", "cn" -> "zh_cn"
             else -> clean
         }
+        if (!safeLanguageCodeRegex.matches(standardized)) return null
         val file = File(Cyuclear.instance.dataFolder, "lang/$standardized.yml")
         if (file.exists() || Cyuclear.instance.getResource("lang/$standardized.yml") != null) {
             return standardized
         }
-        return "zh_cn"
+        return null
+    }
+
+    private fun normalizeLanguage(input: String): String {
+        return resolveLanguageOrNull(input) ?: "zh_cn"
     }
 
     fun has(key: String): Boolean {
         return messages.containsKey(key) || fallbackMessages.containsKey(key)
     }
 
-    val isEnglish: Boolean
-        get() {
-            if (currentLanguageCode.startsWith("en", ignoreCase = true)) return true
-            val sample = messages["reload-success"] ?: fallbackMessages["reload-success"] ?: return false
-            return !sample.any { it in '\u4e00'..'\u9fa5' }
-        }
+    private fun computeIsEnglish(
+        code: String,
+        active: Map<String, String>,
+        fallback: Map<String, String>
+    ): Boolean {
+        if (code.startsWith("en", ignoreCase = true)) return true
+        val sample = active["reload-success"] ?: fallback["reload-success"] ?: return false
+        return !sample.any { it in '\u4e00'..'\u9fa5' }
+    }
 
     fun getInt(key: String, def: Int = 0): Int {
         return config?.getInt(key, def) ?: def

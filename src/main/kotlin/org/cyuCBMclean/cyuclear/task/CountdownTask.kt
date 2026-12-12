@@ -9,6 +9,7 @@ import org.cyuCBMclean.cyuclear.scheduler.CyuTimer
 import org.cyuCBMclean.cyuclear.cluster.ClusterManager
 
 object CountdownTask {
+    @Volatile
     var remainingSeconds = 0
         private set
 

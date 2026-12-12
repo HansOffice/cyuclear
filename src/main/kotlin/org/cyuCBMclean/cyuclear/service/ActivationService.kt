@@ -23,6 +23,7 @@ object ActivationService {
         CountdownTask.start()
         PanicMonitorTask.start()
         BinCountdownTask.start()
+        VehicleStackService.syncMoveListener()
     }
 
     fun stop() {
@@ -35,5 +36,6 @@ object ActivationService {
         BinCountdownTask.stop()
         BinNoticeManager.clearBossBar()
         CleanupNoticeManager.clearBossBar()
+        VehicleStackService.unregisterMoveListener()
     }
 }

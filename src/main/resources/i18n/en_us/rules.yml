@@ -1,0 +1,444 @@
+# CyuClear entity and dropped item cleanup rules
+# Look at any target and run /cc check to inspect its match result, or /cc preview for a full dry-run
+# Match modes support exact / wildcard / regex; prefix any entry with wildcard: or regex: to override
+
+# Advanced named rule dictionary; edit visually via /cc menu or leave empty
+rules: {}
+
+targets:
+  # Dropped item cleanup rules
+  items:
+    # Enable dropped item cleanup
+    enabled: true
+    # List mode: blacklist (clean all except keep-list) / whitelist (keep all except clean-list) / parallel (check both, keep-list wins)
+    mode: "blacklist"
+
+    # Fresh-drop grace period settings
+    grace:
+      # Standard drop grace age (seconds); newer drops are never removed
+      minimum-age-seconds: 10
+      # Extra grace age for high-value items (seconds)
+      high-value-minimum-age-seconds: 60
+      # High-value item list enjoying extended grace protection
+      high-value-list:
+        - "minecraft:diamond"
+        - "minecraft:nether_star"
+        - "minecraft:elytra"
+        - "minecraft:netherite_ingot"
+
+    # Protected item keep-list; supports vanilla and plugin IDs (ia:/ce:/ox:)
+    keep-list:
+      # Default match mode: exact / wildcard / regex (prefix entries with wildcard: or regex: to override)
+      match-mode: "exact"
+      list:
+        - "minecraft:diamond"
+        - "minecraft:nether_star"
+        - "minecraft:player_head"
+        - "minecraft:enchanted_golden_apple"
+        - "minecraft:elytra"
+        - "minecraft:dragon_egg"
+        - "minecraft:heart_of_the_sea"
+        - "minecraft:totem_of_undying"
+        - "minecraft:trident"
+        - "minecraft:beacon"
+        - "minecraft:conduit"
+        - "minecraft:netherite_ingot"
+        - "minecraft:netherite_scrap"
+        - "wildcard:minecraft:*_shulker_box"
+        - "wildcard:minecraft:*_smithing_template"
+        - "wildcard:minecraft:*_spawn_egg"
+    clean-list:
+      # Targeted item clean-list (used in whitelist or parallel mode)
+      match-mode: "exact"
+      list:
+        # - "minecraft:stone"
+        # - "minecraft:cobblestone"
+
+    # Display name filter
+    name-rules:
+      # Enable display name filtering
+      enabled: true
+      # Color code handling: strip (remove colors before matching) / keep (exact color match)
+      color-mode: strip
+      # Apply only to items with custom anvil/plugin display names (ignore vanilla default names)
+      require-custom-name: true
+      # Force clean even when matched by keep-list
+      force-clean: false
+      keep-list:
+        # Default match mode: exact / wildcard / regex
+        match-mode: "exact"
+        list:
+          # - "Diamond Axe"
+          # - "wildcard:*Relic*"
+          # - "regex:^SSR.+"
+      clean-list:
+        match-mode: "exact"
+        list:
+          # - "Trash"
+          # - "wildcard:*Test*"
+
+    # Item lore filter
+    lore-rules:
+      # Enable lore filtering
+      enabled: true
+      # Color code handling: strip / keep
+      color-mode: strip
+      # Line match mode: any (any line matches) / all (every line must match)
+      line-mode: any
+      # Force clean even when matched by keep-list
+      force-clean: false
+      keep-list:
+        match-mode: "exact"
+        list:
+          # - "Soulbound"
+          # - "wildcard:*Untradeable*"
+      clean-list:
+        match-mode: "exact"
+        list:
+          # - "Single Use"
+          # - "wildcard:*Test*"
+
+  # Entity and mob cleanup rules
+  entities:
+    # Enable entity cleanup
+    enabled: true
+    # List mode: blacklist (clean all except keep-list) / whitelist (keep all except clean-list)
+    mode: "blacklist"
+
+    # Protected entity keep-list; supports vanilla, mythic:, ce:, and pokemon: prefixes
+    keep-list:
+      # Default match mode: exact / wildcard / regex
+      match-mode: "exact"
+      list:
+        - "minecraft:armor_stand"
+        - "minecraft:item_frame"
+        - "minecraft:glow_item_frame"
+        - "minecraft:painting"
+        - "minecraft:villager"
+        - "minecraft:zombie_villager"
+        - "minecraft:wandering_trader"
+        - "minecraft:ender_dragon"
+        - "minecraft:wither"
+        - "wildcard:minecraft:*boat"
+        - "wildcard:minecraft:*raft"
+        - "wildcard:minecraft:*minecart"
+        - "minecraft:interaction"
+        - "minecraft:display"
+        - "minecraft:block_display"
+        - "minecraft:item_display"
+        - "minecraft:text_display"
+        - "minecraft:end_crystal"
+        - "minecraft:leash_knot"
+        - "minecraft:marker"
+        - "minecraft:shulker"
+        - "minecraft:allay"
+        - "minecraft:sniffer"
+        - "minecraft:camel"
+        - "minecraft:llama"
+        - "minecraft:trader_llama"
+        # - "mythic:example_boss"
+        # - "ce:namespace:furniture_id"
+        # - "wildcard:ce:*"
+        # - "pokemon:tag=legendary"
+        # - "pokemon:shiny=true"
+    clean-list:
+      # Targeted entity clean-list (used in whitelist or parallel mode)
+      match-mode: "exact"
+      list:
+        # - "pokemon:mod=cobblemon"
+        # - "pokemon:species=magikarp"
+
+    # Entity trait protection settings
+    protections:
+      # Protect mobs with custom nametags
+      named: true
+      # Protect tamed pets (wolves, cats, horses, etc.)
+      tamed: true
+      # Protect player-owned Pokemon entities (Cobblemon / Pixelmon)
+      player-owned-pokemon: true
+      # Protect persistent entities that do not despawn naturally
+      persistent: false
+      # Protect entities marked as no-despawn
+      no-despawn: true
+      events:
+        # Protect raiders spawned during village Raid events
+        raid: true
+
+      # Named protection bypass exceptions
+      named-bypass:
+        # Entity types that are still cleaned even when named
+        entities:
+          # - "minecraft:armor_stand"
+        # 3D regions where named protection is bypassed
+        regions:
+          # display-area:
+          #   world: "world"
+          #   min: { x: 0, y: -64, z: 0 }
+          #   max: { x: 100, y: 320, z: 100 }
+
+    # Smart protection (traded villagers, workstations, iron farms, and powered minecarts)
+    heuristics:
+      # Master switch for smart mob protection (enabled by default)
+      enabled: true
+      # Traded villager protection: skips villagers with trading experience
+      traded-villager: true
+      # Workstation villager protection: skips trading-hall villagers bound to a workstation
+      workstation-villager: true
+      # Iron farm core protection: skips panicked or bed-linked iron farm villager groups
+      iron-farm-villager: true
+      # Powered transport vehicle protection: skips minecarts on powered or detector rails
+      powered-vehicle: true
+      # Smart protection evaluation cache duration (seconds)
+      cache-seconds: 60
+
+    # Filter by entity display name
+    name-rules:
+      # Enable entity name matching
+      enabled: true
+      # Color code handling: strip / keep
+      color-mode: "strip"
+      # Apply only to entities with custom names
+      require-custom-name: true
+      keep-list:
+        # Default match mode: exact / wildcard / regex
+        match-mode: "exact"
+        list:
+          # - "Important NPC"
+          # - "wildcard:*Shop*"
+      clean-list:
+        match-mode: "exact"
+        list:
+          # - "Temp Summon"
+          # - "regex:^TestMob\\d+$"
+      # Protection flags bypassed when cleaning (e.g. named forces cleaning even if named)
+      clean-bypasses:
+        - "named"
+
+    # Composite entity detail rules example template
+    detail-rules:
+      # clean-temporary-display:
+      #   action: "clean"
+      #   match: "all"
+      #   ids:
+      #     match-mode: "exact"
+      #     list: ["minecraft:armor_stand"]
+      #   names:
+      #     color-mode: "strip"
+      #     match-mode: "wildcard"
+      #     list: ["TempDisplay-*"]
+      #   states:
+      #     has-passengers: false
+      #   bypass-protections: ["named", "no-despawn"]
+
+# External plugin and mod entity integrations
+hooks:
+  # MythicMobs integration
+  mythic-mobs:
+    # Enable MythicMobs entity detection
+    enabled: true
+    # Restrict matching to explicit mythic: prefixed IDs only
+    id-only: false
+    # Bypass standard trait protections when applying rules to MythicMobs
+    bypass-protection-flags: false
+    # Exclude MythicMobs from per-chunk entity limits (prevents blocking bosses)
+    exclude-from-chunk-limit: false
+    # Exclude MythicMobs from global panic entity counts
+    exclude-from-panic-count: false
+
+  # CraftEngine furniture integration
+  craft-engine:
+    # Enable CraftEngine item and furniture detection
+    enabled: true
+    # Protect furniture parts from entity cleanup
+    protect-furniture: true
+    # Restrict matching to explicit ce: prefixed IDs only
+    id-only: false
+    # Exclude CraftEngine furniture from per-chunk entity limits
+    exclude-from-chunk-limit: true
+    # Exclude CraftEngine furniture from global panic entity counts
+    exclude-from-panic-count: true
+
+  # Pokemon and Cobblemon integration (Cobblemon / Pixelmon)
+  pokemon:
+    # auto: enables automatically when Cobblemon or Pixelmon is detected; zero cost on vanilla servers
+    enabled: auto
+    # One-click protection switches (no manual pokemon: rules needed)
+    protect:
+      # Player-owned Pokemon
+      player-owned: true
+      # Pokemon currently in battle
+      battling: true
+      # Pokemon in pasture blocks
+      pasture: true
+      # Thrown or capturing PokeBalls
+      pokeball: true
+      # Trainer, shop, and statue NPCs
+      npc: true
+      # Shiny Pokemon
+      shiny: true
+      # Legendary, mythical, ultra beast, and paradox Pokemon
+      legendary: true
+      # Boss, totem, and alpha Pokemon
+      boss: true
+    # Exclude Pokemon from per-chunk entity limits
+    exclude-from-chunk-limit: true
+    # Exclude Pokemon from global panic entity counts
+    exclude-from-panic-count: true
+
+  # Generic mod entity compatibility (Forge / NeoForge / Fabric hybrid servers)
+  mods:
+    # auto: enables automatically on hybrid modded servers; skipped on vanilla servers
+    enabled: auto
+    # Protect unrecognized unknown mod entities by default
+    protect-unknown-entities: false
+    # Protect entire mods by mod namespace (add modid to protect all entities from that mod)
+    protected-namespaces:
+      - "create"
+    # Fine-grained mod entity protection (supports wildcard: / regex:)
+    protected-entities:
+      # - "wildcard:iceandfire:*dragon"
+      # - "touhou_little_maid:maid"
+    # Exclude protected mod entities from per-chunk entity limits
+    exclude-from-chunk-limit: false
+    # Exclude protected mod entities from global panic entity counts
+    exclude-from-panic-count: false
+
+# Density limits and emergency protection
+limits:
+  # Per-block vehicle stack limits (prevents stacked minecarts or boats from lagging the server)
+  vehicle-stack:
+    # Enable per-block vehicle stack limits
+    enabled: true
+    # Max minecarts allowed on a single block (0 to disable)
+    max-minecarts-per-block: 4
+    # Max boats and rafts allowed on a single block (0 to disable)
+    max-boats-per-block: 3
+    # Block creating new minecarts or boats when the block is already at the cap
+    block-create: true
+    # Clean excess vehicles when a minecart or boat moves into a full block
+    clean-on-move: true
+    # Also clean excess stacked vehicles during scheduled chunk scans
+    clean-on-scan: true
+    # Prioritize protecting vehicles carrying players or mobs
+    protect-with-passengers: true
+    # Prioritize protecting chest/hopper minecarts and chest boats containing items
+    protect-non-empty-containers: true
+    # Prioritize protecting vehicles with custom names
+    protect-named: true
+  # Per-block mob cramming cap (prevents mob farms or animal pens from lagging)
+  mob-stack:
+    # Enable per-block mob cramming cleanup (off by default, enable as needed)
+    enabled: false
+    # Max regular mobs allowed on a single block (0 to disable)
+    max-per-block: 12
+    # Count only mobs of the same type (true = per-type, false = all regular mobs combined)
+    same-type-only: true
+    # Block new mob spawns when the target block is already at the cap
+    block-spawn: false
+    # Also trim excess crammed mobs during scheduled chunk scans
+    clean-on-scan: true
+  # Per-block experience orb merge (reduces entity count without losing any XP)
+  xp-merge:
+    # Enable experience orb merging
+    enabled: true
+    # Minimum orbs on the same block required to trigger a merge
+    min-orbs-to-merge: 4
+    # Merge excess experience orbs during scheduled chunk scans
+    merge-on-scan: true
+    # Maximum XP value allowed per merged orb
+    max-orb-value: 32767
+  # Per-chunk density limits
+  chunk:
+    # Dropped item limits
+    items:
+      # Soft alert threshold; records hotspot pressure when reached
+      soft-threshold: 1000
+      # Hard cap threshold; rejects new drops above this limit (0 to disable)
+      threshold: 1600
+      # Per-item independent chunk caps (format: item_id: max_count)
+      specific:
+        # minecraft:stone: 80
+        # minecraft:diamond: 10
+        # "ia:iasurvival:ruby": 20
+        # "ce:default:ruby": 20
+        # "ox:ruby": 20
+
+    # Entity limits
+    entities:
+      # Limit mode: safe (track high-frequency spawn pressure only, lag-free) / strict (hard spawn cap) / off
+      mode: "safe"
+      # Soft alert threshold; triggers hotspot tracking when reached
+      soft-threshold: 300
+      # Hard cap threshold; blocks new spawns above this limit (0 to disable)
+      threshold: 500
+      # High-frequency spawn measurement window (milliseconds)
+      spawn-window-millis: 1000
+      # Per-entity independent chunk caps (format: entity_id: max_count)
+      specific:
+        # minecraft:zombie: 30
+        # minecraft:villager: 20
+        # "mythic:example_boss": 2
+
+    # Chunk overload alert target: admin / all / none
+    notice-target: "admin"
+    # Cooldown between repeated overload alerts for the same chunk (seconds)
+    notice-cooldown-seconds: 60
+    # Chunk entity count cache TTL (milliseconds)
+    count-cache-millis: 250
+    # Overload breaker cache TTL (milliseconds)
+    overload-cache-millis: 2000
+    # Hotspot chunk tracking and /cc hotspots menu
+    hotspot:
+      # Enable hotspot tracking
+      enabled: true
+      # Hotspot record retention duration (seconds)
+      retention-seconds: 300
+      # Maximum hotspot records kept in memory
+      max-records: 80
+
+  # Realtime projectile and entity spawn throttle
+  realtime:
+    # Enable realtime spawn interception
+    enabled: false
+    # Throttle mode: whitelist (block only clean-list) / blacklist (block all except keep-list)
+    mode: "whitelist"
+    keep-list:
+      match-mode: "exact"
+      list:
+        # - "minecraft:arrow"
+    clean-list:
+      match-mode: "exact"
+      list:
+        - "minecraft:shulker_bullet"
+        - "minecraft:wither_skull"
+        - "minecraft:fireball"
+        - "minecraft:small_fireball"
+        - "minecraft:dragon_fireball"
+        - "minecraft:arrow"
+        - "minecraft:spectral_arrow"
+        - "minecraft:trident"
+
+  # Global overload emergency protection
+  panic:
+    # Enable global emergency cleanup
+    enabled: false
+    # Emergency broadcast target: all / admin / none
+    notice-target: "all"
+    # Maximum global entities allowed before triggering emergency cleanup
+    max-global-entities: 5000
+    # Global entity count scan interval per world (seconds)
+    check-interval-seconds: 15
+    # TPS / MSPT emergency trigger (supported on Paper / Purpur; skipped on Folia and plain Spigot)
+    tps-trigger:
+      # Enable emergency cleanup on sustained low TPS or high MSPT
+      enabled: false
+      # 1-minute TPS below this threshold counts as degraded
+      min-tps: 17.5
+      # Average MSPT above this threshold counts as degraded (0 to disable)
+      max-mspt: 55.0
+      # Seconds of continuous degradation required before triggering cleanup
+      sustain-seconds: 15
+      # Prioritize cleaning the hottest loaded hotspot chunk first (falls back to full scan if none)
+      hotspots-only: true
+      # Cooldown between TPS-triggered emergency cleanups (seconds)
+      cooldown-seconds: 60

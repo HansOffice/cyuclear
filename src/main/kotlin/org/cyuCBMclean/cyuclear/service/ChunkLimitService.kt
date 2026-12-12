@@ -98,7 +98,8 @@ object ChunkLimitService {
             return
         }
 
-        val count = estimateOrCount(key, threshold, world, chunkX, chunkZ, LimitKind.ITEM)
+        val incoming = StackerBridge.quantity(event.entity).coerceAtLeast(1)
+        val count = peekOrCount(key, threshold, world, chunkX, chunkZ, LimitKind.ITEM) + incoming
         if (count >= threshold) {
             event.isCancelled = true
             markOverloaded(key)
@@ -109,6 +110,7 @@ object ChunkLimitService {
                 event.isCancelled = true
                 notifyOverload(worldName, chunkX, chunkZ, loc.blockX, loc.blockY, loc.blockZ, key, count, Settings.chunkItemSoftThreshold, HotspotTracker.State.THROTTLED)
             } else {
+                rememberResidentCount(key, count)
                 HotspotTracker.recordPressure(
                     worldName,
                     chunkX,
@@ -119,6 +121,8 @@ object ChunkLimitService {
                     HotspotTracker.State.WARNING
                 )
             }
+        } else {
+            rememberResidentCount(key, count)
         }
     }
 
@@ -138,7 +142,8 @@ object ChunkLimitService {
             return true
         }
 
-        val count = estimateOrCount(key, threshold, world, chunkX, chunkZ, LimitKind.ITEM_TYPE, targetId)
+        val incoming = StackerBridge.quantity(event.entity).coerceAtLeast(1)
+        val count = peekOrCount(key, threshold, world, chunkX, chunkZ, LimitKind.ITEM_TYPE, targetId) + incoming
         if (count >= threshold) {
             event.isCancelled = true
             markOverloaded(key)
@@ -146,6 +151,7 @@ object ChunkLimitService {
             return true
         }
 
+        rememberResidentCount(key, count)
         return false
     }
 
@@ -276,49 +282,19 @@ object ChunkLimitService {
         chunkZ: Int,
         key: ChunkLimitKey,
         threshold: Int
-    ): Boolean {
-        val resident = readResidentSnapshot(
-            entity = event.entity,
-            world = world,
-            chunkX = chunkX,
-            chunkZ = chunkZ,
-            kind = key.kind,
-            targetId = key.targetId,
-            threshold = threshold,
-            useCache = true
-        )
-        val incoming = if (resident.candidateIncluded) 0 else StackerBridge.quantity(event.entity).coerceAtLeast(1)
-        val projected = addCounts(resident.count, incoming)
-        val hardLimitReached = projected > threshold
-        val softLimitReached = Settings.chunkEntitySoftThreshold > 0 && projected >= Settings.chunkEntitySoftThreshold
-
-        val softDecision = if (softLimitReached) CleanupFilter.explainEntity(event.entity) else null
-        if (!hardLimitReached && (softDecision == null || !softDecision.remove)) {
-            if (softDecision != null) {
-                HotspotTracker.recordPressure(
-                    world.name,
-                    chunkX,
-                    chunkZ,
-                    HotspotTracker.SubjectKind.ENTITY,
-                    softDecision.id,
-                    projected,
-                    HotspotTracker.State.WARNING
-                )
-            }
-            rememberResidentCount(key, projected)
-            return false
-        }
-
-        countCacheMap.remove(key)
-        event.isCancelled = true
-        if (hardLimitReached) {
-            markOverloaded(key)
-            notifyOverload(world.name, chunkX, chunkZ, event.location.blockX, event.location.blockY, event.location.blockZ, key, projected, threshold, HotspotTracker.State.BREAKER)
-        } else {
-            notifyOverload(world.name, chunkX, chunkZ, event.location.blockX, event.location.blockY, event.location.blockZ, key, projected, Settings.chunkEntitySoftThreshold, HotspotTracker.State.THROTTLED)
-        }
-        return true
-    }
+    ): Boolean = evaluateResidentEntityLimit(
+        entity = event.entity,
+        world = world,
+        chunkX = chunkX,
+        chunkZ = chunkZ,
+        blockX = event.location.blockX,
+        blockY = event.location.blockY,
+        blockZ = event.location.blockZ,
+        key = key,
+        threshold = threshold,
+        useCache = true,
+        onCancel = { event.isCancelled = true }
+    )
 
     private fun shouldCancelProjectileLaunch(
         event: ProjectileLaunchEvent,
@@ -330,31 +306,63 @@ object ChunkLimitService {
         threshold: Int
     ): Boolean {
         if (threshold <= 0) return false
-
         val key = ChunkLimitKey(world.name, chunkX, chunkZ, kind, targetId)
+        val loc = event.entity.location
         if (shouldCancelFromCache(key)) {
             event.isCancelled = true
             event.entity.remove()
-            notifyOverload(world.name, chunkX, chunkZ, event.entity.location.blockX, event.entity.location.blockY, event.entity.location.blockZ, key, -1, threshold, HotspotTracker.State.BREAKER)
+            notifyOverload(world.name, chunkX, chunkZ, loc.blockX, loc.blockY, loc.blockZ, key, -1, threshold, HotspotTracker.State.BREAKER)
             return true
         }
-
-        val resident = readResidentSnapshot(
+        return evaluateResidentEntityLimit(
             entity = event.entity,
             world = world,
             chunkX = chunkX,
             chunkZ = chunkZ,
-            kind = kind,
-            targetId = targetId,
+            blockX = loc.blockX,
+            blockY = loc.blockY,
+            blockZ = loc.blockZ,
+            key = key,
             threshold = threshold,
-            useCache = false
+            useCache = Settings.limitCountCacheMillis > 0L,
+            onCancel = {
+                event.isCancelled = true
+                event.entity.remove()
+            }
         )
-        val incoming = if (resident.candidateIncluded) 0 else StackerBridge.quantity(event.entity).coerceAtLeast(1)
+    }
+
+    private fun evaluateResidentEntityLimit(
+        entity: Entity,
+        world: World,
+        chunkX: Int,
+        chunkZ: Int,
+        blockX: Int,
+        blockY: Int,
+        blockZ: Int,
+        key: ChunkLimitKey,
+        threshold: Int,
+        useCache: Boolean,
+        onCancel: () -> Unit
+    ): Boolean {
+        val resident = readResidentSnapshot(
+            entity = entity,
+            world = world,
+            chunkX = chunkX,
+            chunkZ = chunkZ,
+            kind = key.kind,
+            targetId = key.targetId,
+            threshold = threshold,
+            useCache = useCache
+        )
+        val incoming = if (resident.candidateIncluded) 0 else StackerBridge.quantity(entity).coerceAtLeast(1)
         val projected = addCounts(resident.count, incoming)
         val hardLimitReached = projected > threshold
-        val softLimitReached = Settings.chunkEntitySoftThreshold > 0 && projected >= Settings.chunkEntitySoftThreshold
+        val softLimitReached = key.kind == LimitKind.ENTITY &&
+            Settings.chunkEntitySoftThreshold > 0 &&
+            projected >= Settings.chunkEntitySoftThreshold
 
-        val softDecision = if (softLimitReached) CleanupFilter.explainEntity(event.entity) else null
+        val softDecision = if (softLimitReached) CleanupFilter.explainEntity(entity) else null
         if (!hardLimitReached && (softDecision == null || !softDecision.remove)) {
             if (softDecision != null) {
                 HotspotTracker.recordPressure(
@@ -372,13 +380,12 @@ object ChunkLimitService {
         }
 
         countCacheMap.remove(key)
-        event.isCancelled = true
-        event.entity.remove()
+        onCancel()
         if (hardLimitReached) {
             markOverloaded(key)
-            notifyOverload(world.name, chunkX, chunkZ, event.entity.location.blockX, event.entity.location.blockY, event.entity.location.blockZ, key, projected, threshold, HotspotTracker.State.BREAKER)
+            notifyOverload(world.name, chunkX, chunkZ, blockX, blockY, blockZ, key, projected, threshold, HotspotTracker.State.BREAKER)
         } else {
-            notifyOverload(world.name, chunkX, chunkZ, event.entity.location.blockX, event.entity.location.blockY, event.entity.location.blockZ, key, projected, Settings.chunkEntitySoftThreshold, HotspotTracker.State.THROTTLED)
+            notifyOverload(world.name, chunkX, chunkZ, blockX, blockY, blockZ, key, projected, Settings.chunkEntitySoftThreshold, HotspotTracker.State.THROTTLED)
         }
         return true
     }
@@ -393,7 +400,7 @@ object ChunkLimitService {
     ): Boolean {
         val spawned = recordSpawnPressure(key)
         if (spawned < threshold) {
-            if (Settings.chunkEntitySoftThreshold <= 0 || spawned < Settings.chunkEntitySoftThreshold) return false
+            if (key.kind != LimitKind.ENTITY || Settings.chunkEntitySoftThreshold <= 0 || spawned < Settings.chunkEntitySoftThreshold) return false
             val decision = CleanupFilter.explainEntity(event.entity)
             if (!decision.remove) {
                 HotspotTracker.recordPressure(
@@ -514,7 +521,7 @@ object ChunkLimitService {
         return false
     }
 
-    private fun estimateOrCount(
+    private fun peekOrCount(
         key: ChunkLimitKey,
         threshold: Int,
         world: World,
@@ -526,24 +533,13 @@ object ChunkLimitService {
         val now = System.currentTimeMillis()
         val cached = countCacheMap[key]
         if (cached != null && cached.expiresAt > now) {
-            val estimated = cached.count + 1
-            countCacheMap[key] = CountSnapshot(estimated, cached.expiresAt)
-            return estimated
+            return cached.count
         }
-
         if (!world.isChunkLoaded(chunkX, chunkZ)) {
             return 0
         }
-
         val chunk = world.getChunkAt(chunkX, chunkZ)
-        val counted = countChunkEntities(chunk, kind, threshold, targetId)
-        if (Settings.limitCountCacheMillis > 0L && counted < threshold) {
-            countCacheMap[key] = CountSnapshot(counted, now + Settings.limitCountCacheMillis)
-        } else {
-            countCacheMap.remove(key)
-        }
-
-        return counted
+        return countChunkEntities(chunk, kind, threshold, targetId)
     }
 
     private fun countChunkEntities(chunk: Chunk, kind: LimitKind, threshold: Int, targetId: String = ""): Int {
@@ -594,6 +590,12 @@ object ChunkLimitService {
         val thresholds = Settings.entitySpecificThresholds
         if (thresholds.isEmpty()) return null
 
+        val namespaceId = EntityUtils.getNamespaceId(entity).lowercase()
+        thresholds[namespaceId]?.let { return namespaceId to it }
+        if (!Settings.entityMythicIdOnly && !Settings.entityCraftEngineIdOnly && thresholds.keys.none(::requiresExternalEntityId)) {
+            return null
+        }
+
         for (id in EntityUtils.getFilterIds(entity)) {
             val key = id.lowercase()
             thresholds[key]?.let { return key to it }
@@ -604,7 +606,21 @@ object ChunkLimitService {
     private fun matchesSpecificEntityLimit(entity: Entity, targetId: String): Boolean {
         if (entity is Item) return false
         if (EntityUtils.shouldIgnoreForChunkLimit(entity)) return false
+        if (!requiresExternalEntityId(targetId) && !Settings.entityMythicIdOnly && !Settings.entityCraftEngineIdOnly) {
+            return EntityUtils.getNamespaceId(entity).equals(targetId, ignoreCase = true)
+        }
         return EntityUtils.getFilterIds(entity).any { it.equals(targetId, ignoreCase = true) }
+    }
+
+    private fun requiresExternalEntityId(targetId: String): Boolean {
+        val lower = targetId.lowercase()
+        return lower.startsWith("mythic:") ||
+            lower.startsWith("mm:") ||
+            lower.startsWith("craftengine:") ||
+            lower.startsWith("ce:") ||
+            lower.startsWith("pokemon:") ||
+            lower.startsWith("cobblemon:") ||
+            lower.startsWith("pixelmon:")
     }
 
     private fun markOverloaded(key: ChunkLimitKey) {
@@ -702,15 +718,13 @@ object ChunkLimitService {
             LimitKind.ITEM -> "overload-type-item"
             LimitKind.ITEM_TYPE -> "overload-type-item-type"
             LimitKind.ENTITY -> "overload-type-entity"
-            LimitKind.ENTITY_TYPE -> {
-                "overload-type-spawn-pressure"
-            }
+            LimitKind.ENTITY_TYPE -> if (Language.has("overload-type-entity-type")) "overload-type-entity-type" else "overload-type-entity"
         }
         val fallback = when (kind) {
             LimitKind.ITEM -> "掉落物"
             LimitKind.ITEM_TYPE -> "指定掉落物"
             LimitKind.ENTITY -> "实体"
-            LimitKind.ENTITY_TYPE -> "生成压力"
+            LimitKind.ENTITY_TYPE -> "指定实体"
         }
         return if (Language.has(key)) Language.getRaw(key) else fallback
     }

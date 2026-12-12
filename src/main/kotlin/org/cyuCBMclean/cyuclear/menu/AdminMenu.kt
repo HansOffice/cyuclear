@@ -37,7 +37,7 @@ object AdminMenu : Listener {
     private lateinit var template: ConfiguredMenu
 
     fun load() {
-        template = ConfiguredMenu.load("menu/admin.yml")
+        template = ConfiguredMenu.load("menus/admin.yml")
     }
 
     fun open(player: Player) {
@@ -48,7 +48,7 @@ object AdminMenu : Listener {
         val holder = Holder(confirmAction, confirmUntil)
         val inventory = Bukkit.createInventory(holder, template.size, template.title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, player)
+        template.drawInto(inventory, player)
         drawState(inventory)
         player.openInventory(inventory)
     }
@@ -69,6 +69,7 @@ object AdminMenu : Listener {
         event.isCancelled = true
         if (event.clickedInventory != event.view.topInventory) return
         val player = event.whoClicked as? Player ?: return
+        if (!MenuClickGuard.allow(player.uniqueId)) return
         if (!player.hasPermission("cyuclear.admin")) {
             player.closeInventory()
             player.sendMessage(Language.get("no-permission"))
@@ -109,17 +110,6 @@ object AdminMenu : Listener {
     fun onDrag(event: InventoryDragEvent) {
         if (event.view.topInventory.holder is Holder && event.rawSlots.any { it < event.view.topInventory.size }) {
             event.isCancelled = true
-        }
-    }
-
-    private fun drawTemplate(inventory: Inventory, player: Player) {
-        for ((row, line) in template.layout.withIndex()) {
-            for (column in 0 until minOf(9, line.length)) {
-                val symbol = line[column]
-                if (symbol == ' ') continue
-                val item = template.item(symbol, player) ?: continue
-                inventory.setItem(row * 9 + column, item)
-            }
         }
     }
 

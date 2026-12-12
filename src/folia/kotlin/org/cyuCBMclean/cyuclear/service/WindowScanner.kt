@@ -63,10 +63,15 @@ object WindowScanner {
     fun startScan(request: CleanupRequest): Boolean = startScan(request, null)
 
     fun startChunkScan(request: CleanupRequest, world: World, chunkX: Int, chunkZ: Int): Boolean {
-        return startScan(request, ChunkRef(world, chunkX, chunkZ))
+        return startScan(request, listOf(ChunkRef(world, chunkX, chunkZ)))
     }
 
-    private fun startScan(request: CleanupRequest, target: ChunkRef?): Boolean {
+    fun startChunksScan(request: CleanupRequest, targets: List<CandidateChunkIndex.ChunkCoord>): Boolean {
+        if (targets.isEmpty()) return false
+        return startScan(request, targets.map { ChunkRef(it.world, it.x, it.z) })
+    }
+
+    private fun startScan(request: CleanupRequest, targets: List<ChunkRef>?): Boolean {
         if (!ActivationService.isActive()) return false
         val effectiveCleanItems = request.cleanItems && Settings.itemModuleEnabled
         val effectiveCleanEntities = request.cleanEntities && Settings.entityModuleEnabled
@@ -83,7 +88,7 @@ object WindowScanner {
 
         return try {
             Bukkit.getGlobalRegionScheduler().execute(Cyuclear.instance, Runnable {
-                startScanOnGlobal(generation, request, target)
+                startScanOnGlobal(generation, request, targets)
             })
             true
         } catch (ex: Exception) {
@@ -93,7 +98,7 @@ object WindowScanner {
         }
     }
 
-    private fun startScanOnGlobal(generation: Long, request: CleanupRequest, target: ChunkRef?) {
+    private fun startScanOnGlobal(generation: Long, request: CleanupRequest, targets: List<ChunkRef>?) {
         if (!isPendingStart(generation) || !ActivationService.isActive()) {
             clearPendingStart(generation)
             return
@@ -106,7 +111,7 @@ object WindowScanner {
             return
         }
 
-        val selection = if (target == null) CandidateChunkIndex.selection(request.origin) else null
+        val selection = if (targets == null) CandidateChunkIndex.selection(request.origin) else null
         val queueStart = System.nanoTime()
         val nextCollector = try {
             selection?.let(CandidateChunkIndex::collector)
@@ -138,10 +143,10 @@ object WindowScanner {
             clearedEntities = 0
             startTimeStamp = System.currentTimeMillis()
             queuedChunks = 0
-            if (target != null) {
-                chunkQueue.add(target)
-                remainingQueue.set(1)
-                queuedChunks = 1
+            if (targets != null) {
+                targets.forEach(chunkQueue::add)
+                remainingQueue.set(targets.size)
+                queuedChunks = targets.size
             }
 
             val run = CleanupRunManager.begin(request, usedFullScan)
@@ -206,7 +211,8 @@ object WindowScanner {
     }
 
     fun stop() {
-        synchronized(stateLock) {
+        val releaseHold = synchronized(stateLock) {
+            val wasRunning = scanRunning
             scanGeneration.incrementAndGet()
             pendingGeneration.set(0L)
             startPending.set(false)
@@ -218,8 +224,9 @@ object WindowScanner {
             chunkQueue.clear()
             remainingQueue.set(0)
             collector = null
-            PokemonEntityHook.endScanHold()
+            wasRunning
         }
+        if (releaseHold) PokemonEntityHook.endScanHold()
     }
 
     private fun pump(
@@ -239,55 +246,35 @@ object WindowScanner {
         val regionScheduler = Bukkit.getRegionScheduler()
 
         while (isCurrent(generation) && dispatchedThisTick < maxDispatch && activeTasks.get() < maxActive) {
-            val first = chunkQueue.poll() ?: break
-            remainingQueue.decrementAndGet()
-
-            val batch = ArrayList<ChunkRef>(8)
-            batch.add(first)
-            val world = first.world
-            val rx = first.x shr 3
-            val rz = first.z shr 3
-
-            while (batch.size < 8 && dispatchedThisTick + batch.size < maxDispatch) {
-                val next = chunkQueue.peek() ?: break
-                if (next.world == world && (next.x shr 3) == rx && (next.z shr 3) == rz) {
-                    chunkQueue.poll()
-                    remainingQueue.decrementAndGet()
-                    batch.add(next)
-                } else {
-                    break
-                }
-            }
-
+            val ref = chunkQueue.poll() ?: break
             activeTasks.incrementAndGet()
-            dispatchedChunks.addAndGet(batch.size)
-            dispatchedThisTick += batch.size
+            remainingQueue.decrementAndGet()
+            dispatchedChunks.incrementAndGet()
+            dispatchedThisTick++
 
             try {
-                regionScheduler.execute(Cyuclear.instance, world, first.x, first.z, Runnable {
-                    runRegionBatch(generation, batch, cleanupPass, collectItemsForRecovery, run, isRunCurrent)
+                regionScheduler.execute(Cyuclear.instance, ref.world, ref.x, ref.z, Runnable {
+                    runRegionChunk(generation, ref, cleanupPass, collectItemsForRecovery, run, isRunCurrent)
                 })
             } catch (ex: Exception) {
                 synchronized(stateLock) {
                     activeTasks.decrementAndGet()
                 }
                 if (Language.isEnglish) {
-                    Cyuclear.instance.logger.warning("Chunk cleanup dispatch failed: ${world.name} ${first.x},${first.z} - ${ex.message}")
+                    Cyuclear.instance.logger.warning("Chunk cleanup dispatch failed: ${ref.world.name} ${ref.x},${ref.z} - ${ex.message}")
                 } else {
-                    Cyuclear.instance.logger.warning("区块清理派发失败：${world.name} ${first.x},${first.z} - ${ex.message}")
+                    Cyuclear.instance.logger.warning("区块清理派发失败：${ref.world.name} ${ref.x},${ref.z} - ${ex.message}")
                 }
-                for (ref in batch) {
-                    run.recordFailure(ref.world.name, ref.x, ref.z, ex.message)
-                }
+                run.recordFailure(ref.world.name, ref.x, ref.z, ex.message)
             }
         }
 
         tryFinish(generation, collectItemsForRecovery, run)
     }
 
-    private fun runRegionBatch(
+    private fun runRegionChunk(
         generation: Long,
-        batch: List<ChunkRef>,
+        ref: ChunkRef,
         cleanupPass: CleanupChunkProcessor.CleanupPass,
         collectItemsForRecovery: Boolean,
         run: CleanupRunManager.RunHandle,
@@ -295,9 +282,7 @@ object WindowScanner {
     ) {
         var processedCount = 0
         try {
-            for (i in batch.indices) {
-                if (!isCurrent(generation)) break
-                val ref = batch[i]
+            if (isCurrent(generation)) {
                 try {
                     val result = processChunk(ref, cleanupPass, run, isRunCurrent)
                     localItems.addAndGet(result.items)
@@ -311,7 +296,7 @@ object WindowScanner {
                     }
                     run.recordFailure(ref.world.name, ref.x, ref.z, ex.message)
                 }
-                processedCount++
+                processedCount = 1
             }
         } finally {
             synchronized(stateLock) {
@@ -342,7 +327,19 @@ object WindowScanner {
         val chunkNanos = System.nanoTime() - chunkStart
         processNanos.addAndGet(chunkNanos)
         updateMax(maxChunkNanos, chunkNanos)
-        HotspotTracker.recordCleanup(ref.world.name, ref.x, ref.z, result.items, result.entities, chunkNanos)
+        HotspotTracker.recordCleanup(
+            ref.world.name,
+            ref.x,
+            ref.z,
+            result.items,
+            result.entities,
+            chunkNanos,
+            result.breakdownItems,
+            result.breakdownXpOrbs,
+            result.breakdownVehicles,
+            result.breakdownMobs,
+            true
+        )
         run.recordChunk(ref.world.name, ref.x, ref.z, chunkNanos)
 
         return result
@@ -355,12 +352,7 @@ object WindowScanner {
         if (!finishQueued.compareAndSet(false, true)) return
 
         Bukkit.getGlobalRegionScheduler().execute(Cyuclear.instance, Runnable {
-            synchronized(stateLock) {
-                if (!isCurrent(generation)) return@Runnable
-                clearedItems = localItems.get()
-                clearedEntities = localEntities.get()
-                finishScan(generation, collectItemsForRecovery, run)
-            }
+            finishScan(generation, collectItemsForRecovery, run)
         })
     }
 
@@ -383,45 +375,55 @@ object WindowScanner {
     }
 
     private fun finishScan(generation: Long, collectItemsForRecovery: Boolean, run: CleanupRunManager.RunHandle) {
+        val finalItems: Int
+        val finalEntities: Int
+        val finalQueued: Int
+        val finalProcessed: Int
+        val timeCost: Long
         synchronized(stateLock) {
             if (!isCurrent(generation)) return
             scanRunning = false
             chunkQueue.clear()
             remainingQueue.set(0)
             collector = null
-            PokemonEntityHook.endScanHold()
             foliaTask?.cancel()
             foliaTask = null
 
-            val timeCost = System.currentTimeMillis() - startTimeStamp
-            lastClearedItems = clearedItems
-            lastClearedEntities = clearedEntities
+            finalItems = localItems.get()
+            finalEntities = localEntities.get()
+            clearedItems = finalItems
+            clearedEntities = finalEntities
+            finalQueued = queuedChunks
+            finalProcessed = processedChunks.get()
+            timeCost = System.currentTimeMillis() - startTimeStamp
+            lastClearedItems = finalItems
+            lastClearedEntities = finalEntities
             lastTimeCost = timeCost
-            run.finish(CleanupRunManager.Status.COMPLETED, queuedChunks, processedChunks.get(), timeCost)
-
-            logDetailStats(timeCost)
-            CleanupAudit.flush()
-            ClusterManager.completeSynchronizedScan(clearedItems, clearedEntities, timeCost)
-
-            val summaryMessage = Language.get(
-                "cleanup-summary",
-                "time" to timeCost.toString(),
-                "time_text" to TimeFormat.cleanupDuration(timeCost),
-                "items" to clearedItems.toString(),
-                "entities" to clearedEntities.toString()
-            )
-            SoundNoticeManager.broadcast(SoundNoticeManager.Event.CLEANUP_COMPLETE)
-
-            if (collectItemsForRecovery && (clearedItems > 0 || Settings.binAlwaysOpen) && VoidBinManager.hasItems()) {
-                VoidBinManager.openWindow(Settings.voidBinExpireSeconds)
-                if (VoidBinManager.expireTime > 0L) {
-                    VoidBinNoticeManager.broadcastCleanupSummary(summaryMessage, Settings.voidBinExpireSeconds)
-                    return
-                }
-            }
-
-            VoidBinNoticeManager.broadcastCleanupSummary(summaryMessage, null)
         }
+        PokemonEntityHook.endScanHold()
+        run.finish(CleanupRunManager.Status.COMPLETED, finalQueued, finalProcessed, timeCost)
+
+        logDetailStats(timeCost)
+        CleanupAudit.flush()
+        ClusterManager.completeSynchronizedScan(finalItems, finalEntities, timeCost)
+
+        val summaryMessage = Language.get(
+            "cleanup-summary",
+            "time" to timeCost.toString(),
+            "time_text" to TimeFormat.cleanupDuration(timeCost),
+            "items" to finalItems.toString(),
+            "entities" to finalEntities.toString()
+        )
+        SoundNoticeManager.broadcast(SoundNoticeManager.Event.CLEANUP_COMPLETE)
+
+        val openState = if (collectItemsForRecovery && (finalItems > 0 || Settings.binAlwaysOpen) && VoidBinManager.hasItems()) {
+            VoidBinManager.openWindow(Settings.voidBinExpireSeconds)
+            VoidBinNoticeManager.currentOpenState()
+        } else {
+            VoidBinNoticeManager.OpenState.Closed
+        }
+
+        VoidBinNoticeManager.broadcastCleanupSummary(summaryMessage, openState)
     }
 
     private fun isPendingStart(generation: Long): Boolean {

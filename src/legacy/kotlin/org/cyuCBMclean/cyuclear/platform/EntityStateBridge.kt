@@ -10,9 +10,10 @@ object EntityStateBridge {
 
     fun scoreboardTags(entity: Entity): Set<String> = emptySet()
 
-    fun hasPassengers(entity: Entity): Boolean = false
+    @Suppress("DEPRECATION")
+    fun hasPassengers(entity: Entity): Boolean = entity.passenger != null
 
-    fun hasVehicle(entity: Entity): Boolean = false
+    fun hasVehicle(entity: Entity): Boolean = entity.vehicle != null
 
     fun isInRaid(entity: Entity): Boolean = false
 }

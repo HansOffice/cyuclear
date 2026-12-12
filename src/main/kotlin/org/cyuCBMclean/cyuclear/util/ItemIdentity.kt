@@ -35,10 +35,10 @@ object ItemIdentity {
     fun ruleId(stack: ItemStack): String = matchIds(stack).first()
 
     fun matchIds(stack: ItemStack): List<String> {
-        val resolvers = externalResolvers
-        if (resolvers.isEmpty() && !stack.hasItemMeta()) {
+        if (!stack.hasItemMeta()) {
             return vanillaMatchIds.computeIfAbsent(stack.type) { material -> listOf(baseId(material)) }
         }
+        val resolvers = externalResolvers
 
         val ids = LinkedHashSet<String>()
         for (resolver in resolvers) {

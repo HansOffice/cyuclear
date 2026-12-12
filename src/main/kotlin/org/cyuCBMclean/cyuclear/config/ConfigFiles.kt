@@ -24,9 +24,33 @@ object ConfigFiles {
 
     fun prepare() {
         migrateMonolithicConfig()
+        migrateLegacyMenuDirectory()
         for (fileName in splitFiles.keys) {
             val file = File(Cyuclear.instance.dataFolder, fileName)
-            if (!file.exists()) Cyuclear.instance.saveResource(fileName, false)
+            if (!file.exists()) LocaleResources.saveLocalizedResource(fileName, file)
+        }
+    }
+
+    private fun migrateLegacyMenuDirectory() {
+        val dataFolder = Cyuclear.instance.dataFolder
+        val legacyDir = File(dataFolder, "menu")
+        if (!legacyDir.exists() || !legacyDir.isDirectory) return
+        val targetDir = File(dataFolder, "menus")
+        if (!targetDir.exists()) targetDir.mkdirs()
+        var migrated = 0
+        val files = legacyDir.listFiles() ?: return
+        for (source in files) {
+            if (!source.isFile || !source.name.endsWith(".yml", ignoreCase = true)) continue
+            val target = File(targetDir, source.name)
+            if (!target.exists()) {
+                runCatching {
+                    Files.copy(source.toPath(), target.toPath(), StandardCopyOption.COPY_ATTRIBUTES)
+                    migrated++
+                }
+            }
+        }
+        if (migrated > 0) {
+            Cyuclear.instance.logger.info("已将旧菜单目录 menu/ 中的 $migrated 份配置平滑迁移到 menus/，原文件仍保留")
         }
     }
 
@@ -117,8 +141,10 @@ object ConfigFiles {
         return folder
     }
 
-    private fun atomicWrite(file: File, text: String) {
-        val temp = File(file.parentFile, ".${file.name}.split.tmp")
+    internal fun atomicWrite(file: File, text: String) {
+        val parent = file.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        val temp = File(parent, ".${file.name}.tmp")
         temp.writeText(text, Charsets.UTF_8)
         runCatching {
             Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)

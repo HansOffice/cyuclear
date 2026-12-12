@@ -35,7 +35,25 @@ object RuleEngine {
         val world: String?,
         val y: Int?,
         val ageTicks: Int
-    )
+    ) {
+        private var strippedName: String? = null
+        private var keptName: String? = null
+        private var strippedLore: List<String>? = null
+        private var keptLore: List<String>? = null
+
+        internal fun normalizedName(mode: ItemText.ColorMode): String = when (mode) {
+            ItemText.ColorMode.STRIP -> strippedName ?: ItemText.normalize(rawName, mode).also { strippedName = it }
+            ItemText.ColorMode.KEEP -> keptName ?: ItemText.normalize(rawName, mode).also { keptName = it }
+        }
+
+        internal fun normalizedLore(mode: ItemText.ColorMode): List<String> {
+            if (rawLore.isEmpty()) return emptyList()
+            return when (mode) {
+                ItemText.ColorMode.STRIP -> strippedLore ?: rawLore.map { ItemText.normalize(it, mode) }.also { strippedLore = it }
+                ItemText.ColorMode.KEEP -> keptLore ?: rawLore.map { ItemText.normalize(it, mode) }.also { keptLore = it }
+            }
+        }
+    }
 
     data class EntityFacts(
         val entity: Entity,
@@ -45,7 +63,15 @@ object RuleEngine {
         val world: String?,
         val y: Int?,
         val ageTicks: Int
-    )
+    ) {
+        private var strippedName: String? = null
+        private var keptName: String? = null
+
+        internal fun normalizedName(mode: ItemText.ColorMode): String = when (mode) {
+            ItemText.ColorMode.STRIP -> strippedName ?: ItemText.normalize(rawName, mode).also { strippedName = it }
+            ItemText.ColorMode.KEEP -> keptName ?: ItemText.normalize(rawName, mode).also { keptName = it }
+        }
+    }
 
     class Rules internal constructor(
         private val itemRules: List<Rule>,
@@ -105,13 +131,16 @@ object RuleEngine {
         val matcher: IdMatcher,
         val colorMode: ItemText.ColorMode
     ) {
-        fun matches(value: String?): Boolean {
-            return matcher.matches(ItemText.normalize(value, colorMode))
+        fun matches(value: String?): Boolean = matchesNormalized(ItemText.normalize(value, colorMode))
+
+        fun matchesNormalized(value: String): Boolean {
+            if (value.isEmpty()) return false
+            return matcher.matches(value)
         }
 
-        fun matchesAny(values: List<String>): Boolean {
+        fun matchesAnyNormalized(values: List<String>): Boolean {
             for (value in values) {
-                if (matches(value)) return true
+                if (value.isNotEmpty() && matcher.matches(value)) return true
             }
             return false
         }
@@ -153,76 +182,43 @@ object RuleEngine {
 
         fun matchesItem(facts: ItemFacts): Boolean {
             if (target != Target.ITEM) return false
-            if (matchAll) {
-                idMatcher?.let { if (!it.matchesAnyNormalized(facts.ids)) return false }
-                nameMatcher?.let { if (!it.matches(facts.rawName)) return false }
-                loreMatcher?.let { if (!it.matchesAny(facts.rawLore)) return false }
-                worldMatcher?.let {
-                    val world = facts.world ?: return false
-                    if (!it.matches(world)) return false
+            var checked = false
+            fun eval(hit: Boolean): Boolean? {
+                checked = true
+                return when {
+                    matchAll && !hit -> false
+                    !matchAll && hit -> true
+                    else -> null
                 }
-                heightRange?.let {
-                    val y = facts.y ?: return false
-                    if (!it.contains(y.toLong())) return false
-                }
-                ageRange?.let { if (!it.contains(facts.ageTicks.toLong() / 20L)) return false }
-                return hasItemConditions()
             }
-            idMatcher?.let { if (it.matchesAnyNormalized(facts.ids)) return true }
-            nameMatcher?.let { if (it.matches(facts.rawName)) return true }
-            loreMatcher?.let { if (it.matchesAny(facts.rawLore)) return true }
-            worldMatcher?.let { matcher ->
-                val world = facts.world
-                if (world != null && matcher.matches(world)) return true
-            }
-            heightRange?.let { range ->
-                val y = facts.y
-                if (y != null && range.contains(y.toLong())) return true
-            }
-            ageRange?.let { if (it.contains(facts.ageTicks.toLong() / 20L)) return true }
-            return false
+            idMatcher?.let { eval(it.matchesAnyNormalized(facts.ids))?.let { r -> return r } }
+            nameMatcher?.let { eval(it.matchesNormalized(facts.normalizedName(it.colorMode)))?.let { r -> return r } }
+            loreMatcher?.let { eval(it.matchesAnyNormalized(facts.normalizedLore(it.colorMode)))?.let { r -> return r } }
+            worldMatcher?.let { eval(facts.world != null && it.matches(facts.world))?.let { r -> return r } }
+            heightRange?.let { eval(facts.y != null && it.contains(facts.y.toLong()))?.let { r -> return r } }
+            ageRange?.let { eval(it.contains(facts.ageTicks.toLong() / 20L))?.let { r -> return r } }
+            return matchAll && checked
         }
 
         fun matchesEntity(facts: EntityFacts): Boolean {
             if (target != Target.ENTITY) return false
-            if (matchAll) {
-                idMatcher?.let { if (!it.matchesAnyNormalized(facts.ids)) return false }
-                nameMatcher?.let { if (!it.matches(facts.rawName)) return false }
-                worldMatcher?.let {
-                    val world = facts.world ?: return false
-                    if (!it.matches(world)) return false
+            var checked = false
+            fun eval(hit: Boolean): Boolean? {
+                checked = true
+                return when {
+                    matchAll && !hit -> false
+                    !matchAll && hit -> true
+                    else -> null
                 }
-                heightRange?.let {
-                    val y = facts.y ?: return false
-                    if (!it.contains(y.toLong())) return false
-                }
-                ageRange?.let { if (!it.contains(facts.ageTicks.toLong() / 20L)) return false }
-                tagMatcher?.let { if (!EntityStateBridge.scoreboardTags(facts.entity).any(it::matches)) return false }
-                states?.let { if (!it.matches(facts.entity, facts.rawName, facts.pokemonOwned)) return false }
-                return hasEntityConditions()
             }
-            idMatcher?.let { if (it.matchesAnyNormalized(facts.ids)) return true }
-            nameMatcher?.let { if (it.matches(facts.rawName)) return true }
-            worldMatcher?.let { matcher ->
-                val world = facts.world
-                if (world != null && matcher.matches(world)) return true
-            }
-            heightRange?.let { range ->
-                val y = facts.y
-                if (y != null && range.contains(y.toLong())) return true
-            }
-            ageRange?.let { if (it.contains(facts.ageTicks.toLong() / 20L)) return true }
-            tagMatcher?.let { if (EntityStateBridge.scoreboardTags(facts.entity).any(it::matches)) return true }
-            states?.let { if (it.matches(facts.entity, facts.rawName, facts.pokemonOwned)) return true }
-            return false
-        }
-
-        private fun hasItemConditions(): Boolean {
-            return idMatcher != null || nameMatcher != null || loreMatcher != null || worldMatcher != null || heightRange != null || ageRange != null
-        }
-
-        private fun hasEntityConditions(): Boolean {
-            return idMatcher != null || nameMatcher != null || worldMatcher != null || heightRange != null || ageRange != null || tagMatcher != null || states != null
+            idMatcher?.let { eval(it.matchesAnyNormalized(facts.ids))?.let { r -> return r } }
+            nameMatcher?.let { eval(it.matchesNormalized(facts.normalizedName(it.colorMode)))?.let { r -> return r } }
+            worldMatcher?.let { eval(facts.world != null && it.matches(facts.world))?.let { r -> return r } }
+            heightRange?.let { eval(facts.y != null && it.contains(facts.y.toLong()))?.let { r -> return r } }
+            ageRange?.let { eval(it.contains(facts.ageTicks.toLong() / 20L))?.let { r -> return r } }
+            tagMatcher?.let { eval(EntityStateBridge.scoreboardTags(facts.entity).any(it::matches))?.let { r -> return r } }
+            states?.let { eval(it.matches(facts.entity, facts.rawName, facts.pokemonOwned))?.let { r -> return r } }
+            return matchAll && checked
         }
     }
 

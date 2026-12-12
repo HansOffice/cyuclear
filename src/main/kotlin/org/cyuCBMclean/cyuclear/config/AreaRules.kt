@@ -25,7 +25,8 @@ object AreaRules {
         val mode: Mode,
         private val keep: IdMatcher,
         private val clean: IdMatcher,
-        val usesMythic: Boolean = false
+        val usesMythic: Boolean = false,
+        val usesPokemon: Boolean = false
     ) {
         fun matchesKeep(ids: Collection<String>): Boolean = keep.matchesAnyNormalized(ids)
 
@@ -168,19 +169,22 @@ object AreaRules {
     private var entityFilterRulesPresent: Boolean = false
     @Volatile
     private var entityMythicFilterRulesPresent: Boolean = false
+    @Volatile
+    private var entityPokemonFilterRulesPresent: Boolean = false
     private val chunkCandidates = ConcurrentHashMap<ChunkKey, List<Rule>>()
     private val runtimeWorldRules = ConcurrentHashMap<String, List<Rule>>()
     private val clearingChunkCandidates = AtomicBoolean(false)
     private val candidateRevision = AtomicLong(0L)
     private val localCandidates = ThreadLocal<LocalCandidates?>()
 
-    fun load(config: YamlConfiguration) {
+    fun load(config: YamlConfiguration, logger: (String) -> Unit = { Cyuclear.instance.logger.warning(it) }) {
         chunkCandidates.clear()
         runtimeWorldRules.clear()
         binEntryRulesPresent = false
         itemFilterRulesPresent = false
         entityFilterRulesPresent = false
         entityMythicFilterRulesPresent = false
+        entityPokemonFilterRulesPresent = false
         if (!config.getBoolean("areas.enabled", false)) {
             rulesByWorld = emptyMap()
             candidateRevision.incrementAndGet()
@@ -198,10 +202,10 @@ object AreaRules {
             if (!rule.getBoolean("enabled", true)) return@forEachIndexed
             val worlds = rule.getStringList("worlds").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
             if (worlds.isEmpty()) {
-                Cyuclear.instance.logger.warning("Cyuclear 跳过了未填写 worlds 的区域规则 areas.rules.$name")
+                logger("Cyuclear 跳过了未填写 worlds 的区域规则 areas.rules.$name")
                 return@forEachIndexed
             }
-            val bounds = loadBounds(rule, name)
+            val bounds = loadBounds(rule, name, logger)
             if (rule.isConfigurationSection("area") && bounds == null) return@forEachIndexed
             val itemsSection = rule.getConfigurationSection("items")
             loaded.add(
@@ -211,20 +215,20 @@ object AreaRules {
                     order = order,
                     worlds = worlds,
                     bounds = bounds,
-                    items = loadTarget(rule, "items", name),
+                    items = loadTarget(rule, "items", name, logger),
                     itemNames = ItemText.loadRuleSet(
                         section = itemsSection?.getConfigurationSection("name-rules"),
                         groupPrefix = "areas.rules.$name.items.name-rules",
                         requireCustomNameDefault = true,
-                        logger = Cyuclear.instance.logger::warning
+                        logger = logger
                     ),
                     itemLores = ItemText.loadRuleSet(
                         section = itemsSection?.getConfigurationSection("lore-rules"),
                         groupPrefix = "areas.rules.$name.items.lore-rules",
                         requireCustomNameDefault = false,
-                        logger = Cyuclear.instance.logger::warning
+                        logger = logger
                     ),
-                    entities = loadTarget(rule, "entities", name),
+                    entities = loadTarget(rule, "entities", name, logger),
                     binCleanupRecovery = BinEntryRules.loadAreaPolicy(
                         rule.getConfigurationSection("void-bin.cleanup-recovery"),
                         "areas.rules.$name.void-bin.cleanup-recovery"
@@ -242,6 +246,7 @@ object AreaRules {
         }
         entityFilterRulesPresent = loaded.any { it.entities.mode != Mode.INHERIT }
         entityMythicFilterRulesPresent = loaded.any { it.entities.usesMythic }
+        entityPokemonFilterRulesPresent = loaded.any { it.entities.usesPokemon }
         val grouped = LinkedHashMap<String, MutableList<Rule>>()
         for (rule in loaded) for (world in rule.worlds) grouped.getOrPut(world, ::ArrayList).add(rule)
         rulesByWorld = grouped.mapValues { (_, rules) -> rules.sortedWith(compareByDescending<Rule> { it.priority }.thenBy { it.order }) }
@@ -275,6 +280,8 @@ object AreaRules {
 
     fun hasMythicEntityRules(): Boolean = entityMythicFilterRulesPresent
 
+    fun hasPokemonEntityRules(): Boolean = entityPokemonFilterRulesPresent
+
     private fun rulesFor(world: String): List<Rule> {
         return runtimeWorldRules.computeIfAbsent(world) { name -> rulesByWorld[name.lowercase()].orEmpty() }
     }
@@ -288,20 +295,22 @@ object AreaRules {
         }
     }
 
-    private fun loadTarget(rule: ConfigurationSection, path: String, areaName: String): TargetRule {
+    private fun loadTarget(rule: ConfigurationSection, path: String, areaName: String, logger: (String) -> Unit): TargetRule {
         val section = rule.getConfigurationSection(path) ?: return TargetRule(Mode.INHERIT, IdMatcher.empty(), IdMatcher.empty())
-        val mode = parseMode(section.getString("mode"), "areas.rules.$areaName.$path.mode")
-        val keep = loadMatcher(section, "keep-list", "areas.rules.$areaName.$path.keep-list")
-        val clean = loadMatcher(section, "clean-list", "areas.rules.$areaName.$path.clean-list")
-        val usesMythic = when (mode) {
+        val mode = parseMode(section.getString("mode"), "areas.rules.$areaName.$path.mode", logger)
+        val keep = loadMatcher(section, "keep-list", "areas.rules.$areaName.$path.keep-list", logger)
+        val clean = loadMatcher(section, "clean-list", "areas.rules.$areaName.$path.clean-list", logger)
+        val lists = when (mode) {
             Mode.BLACKLIST, Mode.WHITELIST, Mode.PARALLEL ->
-                listUsesMythic(section, "keep-list") || listUsesMythic(section, "clean-list")
-            else -> false
+                listOf(readListPair(section, "keep-list"), readListPair(section, "clean-list"))
+            else -> emptyList()
         }
-        return TargetRule(mode, keep, clean, usesMythic)
+        val usesMythic = TargetRuleCapabilities.hasMythicRules(lists)
+        val usesPokemon = TargetRuleCapabilities.hasPokemonRules(lists)
+        return TargetRule(mode, keep, clean, usesMythic, usesPokemon)
     }
 
-    private fun listUsesMythic(section: ConfigurationSection, path: String): Boolean {
+    private fun readListPair(section: ConfigurationSection, path: String): Pair<List<String>, Settings.MatchMode> {
         val nested = section.getConfigurationSection(path)
         val mode = when (nested?.getString("match-mode")?.trim()?.lowercase()) {
             "通配", "wildcard" -> Settings.MatchMode.WILDCARD
@@ -309,10 +318,10 @@ object AreaRules {
             else -> Settings.MatchMode.EXACT
         }
         val entries = if (nested == null) section.getStringList(path) else nested.getStringList("list")
-        return TargetRuleCapabilities.hasMythicRules(listOf(entries to mode))
+        return entries to mode
     }
 
-    private fun loadMatcher(section: ConfigurationSection, path: String, label: String): IdMatcher {
+    private fun loadMatcher(section: ConfigurationSection, path: String, label: String, logger: (String) -> Unit): IdMatcher {
         val nested = section.getConfigurationSection(path)
         val mode = when (nested?.getString("match-mode")?.trim()?.lowercase()) {
             "通配", "wildcard" -> Settings.MatchMode.WILDCARD
@@ -320,36 +329,36 @@ object AreaRules {
             else -> Settings.MatchMode.EXACT
         }
         val entries = if (nested == null) section.getStringList(path) else nested.getStringList("list")
-        return IdMatcher.compile(mode, entries, label, Cyuclear.instance.logger::warning)
+        return IdMatcher.compile(mode, entries, label, logger)
     }
 
-    private fun parseMode(raw: String?, path: String): Mode {
+    private fun parseMode(raw: String?, path: String, logger: (String) -> Unit): Mode {
         return when (raw?.trim()?.lowercase()) {
             null, "", "继承", "inherit" -> Mode.INHERIT
-            "全部保留", "保留", "keep", "keep-all" -> Mode.KEEP_ALL
-            "全部清理", "清理", "clean", "clean-all" -> Mode.CLEAN_ALL
+            "全部保留", "保留", "keep", "keep-all", "keep_all" -> Mode.KEEP_ALL
+            "全部清理", "清理", "clean", "clean-all", "clean_all" -> Mode.CLEAN_ALL
             "黑名单", "blacklist" -> Mode.BLACKLIST
             "白名单", "whitelist" -> Mode.WHITELIST
             "并行名单", "parallel" -> Mode.PARALLEL
             else -> {
                 if (Language.isEnglish) {
-                    Cyuclear.instance.logger.warning("CyuClear read unknown value '$raw' at $path, fallen back to inherit")
+                    logger("CyuClear read unknown value '$raw' at $path, fallen back to inherit")
                 } else {
-                    Cyuclear.instance.logger.warning("Cyuclear 在 $path 读取到未知值 '$raw'，已回退为继承")
+                    logger("Cyuclear 在 $path 读取到未知值 '$raw'，已回退为继承")
                 }
                 Mode.INHERIT
             }
         }
     }
 
-    private fun loadBounds(rule: ConfigurationSection, name: String): Bounds? {
+    private fun loadBounds(rule: ConfigurationSection, name: String, logger: (String) -> Unit): Bounds? {
         if (!rule.isConfigurationSection("area")) return null
         val area = rule.getConfigurationSection("area") ?: return null
         if (!area.isConfigurationSection("min") || !area.isConfigurationSection("max")) {
             if (Language.isEnglish) {
-                Cyuclear.instance.logger.warning("CyuClear skipped incomplete area bounds at areas.rules.$name.area")
+                logger("CyuClear skipped incomplete area bounds at areas.rules.$name.area")
             } else {
-                Cyuclear.instance.logger.warning("Cyuclear 跳过了坐标不完整的区域范围 areas.rules.$name.area")
+                logger("Cyuclear 跳过了坐标不完整的区域范围 areas.rules.$name.area")
             }
             return null
         }

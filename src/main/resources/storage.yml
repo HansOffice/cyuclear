@@ -13,7 +13,7 @@ cluster:
   heartbeat-seconds: 1
   # 判定其他子服离线的超时时长 (秒)
   member-timeout-seconds: 20
-  # 跨服存储后端类型：redis (推荐，高频同步延迟极低) / mysql (需要 8.0+)
+  # 跨服数据存储方式：redis (推荐，高频同步延迟极低) / mysql (需要 8.0+)
   storage: "redis"
 
   # Redis 连接参数

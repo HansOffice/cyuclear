@@ -8,7 +8,7 @@ internal interface ClusterStorage : AutoCloseable {
     fun readCleanupResults(clusterId: String, runId: String): Map<String, String>
 
     fun beginBinCycle(clusterId: String, cycleId: String, ttlMillis: Long)
-    fun addBinItems(clusterId: String, cycleId: String, items: Map<String, Int>, ttlMillis: Long): Long?
+    fun addBinItems(clusterId: String, cycleId: String, batchId: String, items: Map<String, Int>, ttlMillis: Long): Long?
     fun openBinWindow(clusterId: String, cycleId: String, durationMillis: Long, ttlMillis: Long): Long
     fun readBinState(clusterId: String, withItems: Boolean): ClusterBinState
     fun reserveBinItem(
@@ -20,6 +20,7 @@ internal interface ClusterStorage : AutoCloseable {
         playerId: String
     ): ClusterBinReservation
     fun completeBinReservation(clusterId: String, cycleId: String, claimId: String, playerId: String): Boolean
+    fun restoreBinReservation(clusterId: String, reservation: ClusterBinReservation, ttlMillis: Long)
     fun releaseBinReservation(clusterId: String, cycleId: String, claimId: String, playerId: String): Long?
     fun findBinReservations(clusterId: String, playerId: String): List<ClusterBinReservation>
     fun invalidate()

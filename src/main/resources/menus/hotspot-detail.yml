@@ -1,0 +1,76 @@
+# CyuClear 热点区块详情菜单（写法见 menus/main.yml）
+
+title: "<gradient:#58C7FF:#7DE2B8><bold>CyuClear</bold></gradient> <dark_gray>|</dark_gray> <gray>{world} {x},{z}</gray>"
+layout:
+  - "#########"
+  - "#***I***#"
+  - "#*******#"
+  - "#C#T#R#BX"
+items:
+  "#":
+    material: LIGHT_BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: " "
+  "I":
+    material: CLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l区块信息"
+    lore:
+      - "&#8A96A8展示当前热点区块的负载状态与历史记录"
+  "T":
+    material: ENDER_PEARL
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l前往该区块"
+    lore:
+      - "&#8A96A8安全传送至该热点区块中心"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键传送"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "R":
+    material: REDSTONE_BLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&l解除拦截"
+    lore:
+      - "&#8A96A8解除当前区块的临时生成拦截"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键解除拦截"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "C":
+    material: HOPPER
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#FBBF24&l清理该区块"
+    lore:
+      - "&#8A96A8立即清理当前热点区块内的目标"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键执行清理"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "B":
+    material: CYAN_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#7DD3FC&l‹ 返回"
+    lore:
+      - "&#8A96A8返回热点区块列表"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "X":
+    material: RED_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&l关闭"
+    lore:
+      - "&#8A96A8关闭当前菜单"
+    actions:
+      - "[sound] BLOCK_CHEST_CLOSE"
+      - "[close]"

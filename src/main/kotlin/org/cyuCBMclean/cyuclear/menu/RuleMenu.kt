@@ -32,7 +32,8 @@ object RuleMenu : Listener {
         val target: Target? = null,
         val domain: ListDomain = ListDomain.MATERIAL,
         val kind: ListKind? = null,
-        val page: Int = 0
+        val page: Int = 0,
+        val totalPages: Int = 1
     ) : InventoryHolder {
         lateinit var menuInventory: Inventory
         val entryIndexes = HashMap<Int, Int>()
@@ -45,16 +46,16 @@ object RuleMenu : Listener {
     private lateinit var listTemplate: ConfiguredMenu
 
     fun load() {
-        mainTemplate = ConfiguredMenu.load("menu/main.yml")
-        targetTemplate = ConfiguredMenu.load("menu/target.yml")
-        listTemplate = ConfiguredMenu.load("menu/list.yml")
+        mainTemplate = ConfiguredMenu.load("menus/main.yml")
+        targetTemplate = ConfiguredMenu.load("menus/target.yml")
+        listTemplate = ConfiguredMenu.load("menus/list.yml")
     }
 
     fun open(player: Player) {
         val holder = Holder(Screen.MAIN)
         val inventory = Bukkit.createInventory(holder, mainTemplate.size, mainTemplate.title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, mainTemplate, player)
+        mainTemplate.drawInto(inventory, player)
         drawMainState(inventory)
         player.openInventory(inventory)
     }
@@ -64,7 +65,7 @@ object RuleMenu : Listener {
         val title = targetTemplate.title.replace("{target}", target.display)
         val inventory = Bukkit.createInventory(holder, targetTemplate.size, title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, targetTemplate, player)
+        targetTemplate.drawInto(inventory, player)
         drawTargetState(inventory, target)
         player.openInventory(inventory)
     }
@@ -75,7 +76,7 @@ object RuleMenu : Listener {
         val pageSize = maxOf(1, contentSlots.size)
         val totalPages = maxOf(1, ceil(values.size.toDouble() / pageSize).toInt())
         val page = requestedPage.coerceIn(0, totalPages - 1)
-        val holder = Holder(Screen.LIST, target, domain, kind, page)
+        val holder = Holder(Screen.LIST, target, domain, kind, page, totalPages)
         val title = listTemplate.title
             .replace("{target}", target.display)
             .replace("{list}", RuleConfigEditor.listTitle(domain, kind))
@@ -84,7 +85,7 @@ object RuleMenu : Listener {
             .replace("{total}", totalPages.toString())
         val inventory = Bukkit.createInventory(holder, listTemplate.size, title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, listTemplate, player)
+        listTemplate.drawInto(inventory, player, page > 0, page < totalPages - 1, page + 1, totalPages)
         val start = page * pageSize
         val end = minOf(start + pageSize, values.size)
         for (index in start until end) {
@@ -118,6 +119,10 @@ object RuleMenu : Listener {
             event.isCancelled = true
             player.closeInventory()
             player.sendMessage(Language.get("no-permission"))
+            return
+        }
+        if ((event.clickedInventory != event.view.bottomInventory || event.isShiftClick) && !MenuClickGuard.allow(player.uniqueId)) {
+            event.isCancelled = true
             return
         }
         runCatching {
@@ -265,8 +270,8 @@ object RuleMenu : Listener {
                 slot,
                 MenuActionBindings(
                     refresh = { targetPlayer -> openList(targetPlayer, target, domain, kind, holder.page) },
-                    openPreviousPage = { targetPlayer -> openList(targetPlayer, target, domain, kind, holder.page - 1) },
-                    openNextPage = { targetPlayer -> openList(targetPlayer, target, domain, kind, holder.page + 1) },
+                    openPreviousPage = if (holder.page > 0) ({ targetPlayer -> openList(targetPlayer, target, domain, kind, holder.page - 1) }) else null,
+                    openNextPage = if (holder.page < holder.totalPages - 1) ({ targetPlayer -> openList(targetPlayer, target, domain, kind, holder.page + 1) }) else null,
                     defaultClick = { targetPlayer -> clickListDefault(targetPlayer, target, domain, kind, holder.page, slot) }
                 )
             )
@@ -283,10 +288,11 @@ object RuleMenu : Listener {
         slot: Int
     ) {
         when {
-            slot in listTemplate.slots('P') -> {
+            slot in listTemplate.slots('L') -> {
                 if (page > 0) openList(player, target, domain, kind, page - 1)
                 else player.sendMessage(Language.get("menu-list-first-page"))
             }
+            slot in listTemplate.slots('P') -> openList(player, target, domain, kind, page)
             slot in listTemplate.slots('N') -> {
                 val values = RuleConfigEditor.list(target, domain, kind)
                 val pageSize = maxOf(1, listTemplate.slots('*').size)
@@ -295,6 +301,7 @@ object RuleMenu : Listener {
                 else player.sendMessage(Language.get("menu-list-last-page"))
             }
             slot in listTemplate.slots('B') -> openTarget(player, target)
+            slot in listTemplate.slots('X') -> player.closeInventory()
         }
     }
 
@@ -450,18 +457,18 @@ object RuleMenu : Listener {
     ) {
         val isEn = Language.isEnglish
         val mode = RuleConfigEditor.matchMode(target, domain, kind)
-        setLore(inventory, listTemplate.slots('P'), if (page > 0) {
-            if (isEn) listOf("&#8A96A8Page &#D7DEE8${page + 1}", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8Left-Click for prev page")
-            else listOf("&#8A96A8当前第 &#D7DEE8${page + 1} &#8A96A8页", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8左键上一页")
-        } else {
-            listOf(if (isEn) "&#5B6472First page" else "&#5B6472已经是第一页")
-        })
-        setLore(inventory, listTemplate.slots('N'), if (page < totalPages - 1) {
-            if (isEn) listOf("&#8A96A8Page &#D7DEE8${page + 1}", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8Left-Click for next page")
-            else listOf("&#8A96A8当前第 &#D7DEE8${page + 1} &#8A96A8页", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8左键下一页")
-        } else {
-            listOf(if (isEn) "&#5B6472Last page" else "&#5B6472已经是最后一页")
-        })
+        if (page > 0) {
+            setLore(inventory, listTemplate.slots('L'),
+                if (isEn) listOf("&#8A96A8Page &#D7DEE8${page + 1}", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8Left-Click for prev page")
+                else listOf("&#8A96A8当前第 &#D7DEE8${page + 1} &#8A96A8页", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8左键上一页")
+            )
+        }
+        if (page < totalPages - 1) {
+            setLore(inventory, listTemplate.slots('N'),
+                if (isEn) listOf("&#8A96A8Page &#D7DEE8${page + 1}", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8Left-Click for next page")
+                else listOf("&#8A96A8当前第 &#D7DEE8${page + 1} &#8A96A8页", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8左键下一页")
+            )
+        }
         setLore(inventory, listTemplate.slots('B'), if (isEn) {
             listOf("&#8A96A8Back to ${target.display} Settings", "", "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈", "&#D7DEE8› &#8A96A8Left-Click to return")
         } else {
@@ -473,7 +480,7 @@ object RuleMenu : Listener {
             val item = ItemStack(material)
             val meta = item.itemMeta
             if (meta != null) {
-                meta.setDisplayName(ColorUtils.color(if (isEn) "&#8A96A8List is currently empty" else "&#8A96A8当前名单为空"))
+                meta.setDisplayName(ColorUtils.color(if (isEn) "&#FBBF24&lList is currently empty" else "&#FBBF24&l当前名单为空"))
                 meta.lore = listOf(
                     ColorUtils.color(if (isEn) "&#8A96A8Match Mode &#D7DEE8$mode" else "&#8A96A8匹配方式 &#D7DEE8$mode"),
                     ColorUtils.color(""),
@@ -551,17 +558,6 @@ object RuleMenu : Listener {
     private fun enabledText(enabled: Boolean): String {
         val isEn = Language.isEnglish
         return if (enabled) (if (isEn) "&#34D399ON" else "&#34D399开启") else (if (isEn) "&#F87171OFF" else "&#F87171关闭")
-    }
-
-    private fun drawTemplate(inventory: Inventory, template: ConfiguredMenu, player: Player) {
-        for ((row, line) in template.layout.withIndex()) {
-            for (column in 0 until minOf(9, line.length)) {
-                val symbol = line[column]
-                if (symbol == '*' || symbol == ' ') continue
-                val item = template.item(symbol, player) ?: continue
-                inventory.setItem(row * 9 + column, item)
-            }
-        }
     }
 
     private fun setLore(inventory: Inventory, slots: List<Int>, lines: List<String>) {

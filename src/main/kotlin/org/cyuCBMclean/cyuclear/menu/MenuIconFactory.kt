@@ -5,6 +5,7 @@ import org.bukkit.configuration.ConfigurationSection
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.Plugin
 import org.cyuCBMclean.cyuclear.Cyuclear
+import org.cyuCBMclean.cyuclear.platform.MenuVisualBridge
 import org.cyuCBMclean.cyuclear.util.ItemIdentity
 import java.lang.reflect.Method
 import java.util.Locale
@@ -35,7 +36,7 @@ object MenuIconFactory {
     }
 
     fun create(section: ConfigurationSection, itemKey: String): ItemStack {
-        val rawMaterial = section.getString("material", "STONE")!!.trim().ifEmpty { "STONE" }
+        val rawMaterial = (section.getString("material") ?: "STONE").trim().ifEmpty { "STONE" }
         val fallbackMaterial = firstString(section, "fallback-material", "fallback_material") ?: "STONE"
         val data = section.getInt("data", 0).coerceIn(0, Short.MAX_VALUE.toInt())
 
@@ -58,8 +59,29 @@ object MenuIconFactory {
             )
         }
 
+        val meta = item.itemMeta
+        if (meta != null) {
+            val hideFlags = readHideFlags(section)
+            if (hideFlags.isNotEmpty()) {
+                MenuVisualBridge.applyHideFlags(meta, hideFlags)
+            }
+            if (section.getBoolean("glow", false) || section.getBoolean("enchant", false)) {
+                MenuVisualBridge.applyGlow(meta)
+            }
+            item.itemMeta = meta
+        }
+
         item.amount = 1
         return item
+    }
+
+    private fun readHideFlags(section: ConfigurationSection): List<String> {
+        val raw = section.get("hide-flags") ?: section.get("hide_flags") ?: return emptyList()
+        return when (raw) {
+            is String -> raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            is Collection<*> -> raw.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            else -> emptyList()
+        }
     }
 
     private fun createExternal(
@@ -239,7 +261,8 @@ object MenuIconFactory {
                     }
                 }
             }
-            return build!!.invoke(definition) as? ItemStack
+            val buildMethod = build ?: return null
+            return buildMethod.invoke(definition) as? ItemStack
         }
     }
 

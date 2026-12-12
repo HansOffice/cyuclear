@@ -6,7 +6,7 @@
 
     <groupId>org.cyuCBMclean</groupId>
     <artifactId>cyuclear</artifactId>
-    <version>1.4.7</version>
+    <version>1.5.1</version>
     <packaging>jar</packaging>
 
     <properties>
@@ -20,8 +20,10 @@
         <platform.name>paper</platform.name>
         <platform.source.name>paper</platform.source.name>
         <folia.supported>false</folia.supported>
-        <spigot-api.version>1.13.2-R0.1-SNAPSHOT</spigot-api.version>
-        <paper-api.version>1.21.8-R0.1-SNAPSHOT</paper-api.version>
+        <minecraft.api.version>1.21</minecraft.api.version>
+        <paper-api.version>1.21.1-R0.1-SNAPSHOT</paper-api.version>
+        <spigot-classic.version>1.16.5-R0.1-SNAPSHOT</spigot-classic.version>
+        <spigot-legacy.version>1.8.8-R0.1-SNAPSHOT</spigot-legacy.version>
     </properties>
 
     <repositories>
@@ -74,6 +76,7 @@
 
     <build>
         <sourceDirectory>${project.basedir}/src/main/kotlin</sourceDirectory>
+        <testSourceDirectory>${project.basedir}/src/test/kotlin</testSourceDirectory>
         <finalName>${project.artifactId}-${platform.name}-${project.version}</finalName>
         <outputDirectory>${project.build.directory}/classes-${platform.name}</outputDirectory>
 
@@ -89,6 +92,14 @@
         </resources>
 
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <version>3.3.1</version>
+                <configuration>
+                    <overwrite>true</overwrite>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
@@ -109,13 +120,6 @@
                         <phase>compile</phase>
                         <goals>
                             <goal>compile</goal>
-                        </goals>
-                    </execution>
-                    <execution>
-                        <id>test-compile</id>
-                        <phase>test-compile</phase>
-                        <goals>
-                            <goal>test-compile</goal>
                         </goals>
                     </execution>
                 </executions>
@@ -142,11 +146,15 @@
                     <target>${maven.compiler.target}</target>
                 </configuration>
             </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.2</version>
+            </plugin>
         </plugins>
     </build>
 
     <profiles>
-        <!-- 国内版 Profiles (默认) -->
         <profile>
             <id>paper</id>
             <activation>
@@ -156,15 +164,33 @@
                 <platform.name>paper</platform.name>
                 <platform.source.name>paper</platform.source.name>
                 <folia.supported>false</folia.supported>
-                <kotlin.jvmTarget>1.8</kotlin.jvmTarget>
-                <maven.compiler.source>1.8</maven.compiler.source>
-                <maven.compiler.target>1.8</maven.compiler.target>
+                <minecraft.api.version>1.21</minecraft.api.version>
+                <kotlin.jvmTarget>17</kotlin.jvmTarget>
+                <maven.compiler.source>17</maven.compiler.source>
+                <maven.compiler.target>17</maven.compiler.target>
             </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.jetbrains.kotlin</groupId>
+                        <artifactId>kotlin-maven-plugin</artifactId>
+                        <configuration>
+                            <sourceDirs>
+                                <sourceDir>${project.basedir}/src/main/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/modern/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/post116/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/bukkit/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/paper/kotlin</sourceDir>
+                            </sourceDirs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
             <dependencies>
                 <dependency>
-                    <groupId>org.spigotmc</groupId>
-                    <artifactId>spigot-api</artifactId>
-                    <version>${spigot-api.version}</version>
+                    <groupId>io.papermc.paper</groupId>
+                    <artifactId>paper-api</artifactId>
+                    <version>${paper-api.version}</version>
                     <scope>provided</scope>
                 </dependency>
             </dependencies>
@@ -175,15 +201,69 @@
                 <platform.name>folia</platform.name>
                 <platform.source.name>folia</platform.source.name>
                 <folia.supported>true</folia.supported>
+                <minecraft.api.version>1.21</minecraft.api.version>
                 <kotlin.jvmTarget>17</kotlin.jvmTarget>
                 <maven.compiler.source>17</maven.compiler.source>
                 <maven.compiler.target>17</maven.compiler.target>
             </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.jetbrains.kotlin</groupId>
+                        <artifactId>kotlin-maven-plugin</artifactId>
+                        <configuration>
+                            <sourceDirs>
+                                <sourceDir>${project.basedir}/src/main/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/modern/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/post116/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/folia/kotlin</sourceDir>
+                            </sourceDirs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
             <dependencies>
                 <dependency>
                     <groupId>io.papermc.paper</groupId>
                     <artifactId>paper-api</artifactId>
                     <version>${paper-api.version}</version>
+                    <scope>provided</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+        <profile>
+            <id>classic</id>
+            <properties>
+                <platform.name>classic</platform.name>
+                <platform.source.name>classic</platform.source.name>
+                <folia.supported>false</folia.supported>
+                <minecraft.api.version>1.16</minecraft.api.version>
+                <kotlin.jvmTarget>1.8</kotlin.jvmTarget>
+                <maven.compiler.source>1.8</maven.compiler.source>
+                <maven.compiler.target>1.8</maven.compiler.target>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.jetbrains.kotlin</groupId>
+                        <artifactId>kotlin-maven-plugin</artifactId>
+                        <configuration>
+                            <sourceDirs>
+                                <sourceDir>${project.basedir}/src/main/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/post116/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/spigot/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/bukkit/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/classic/kotlin</sourceDir>
+                            </sourceDirs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+            <dependencies>
+                <dependency>
+                    <groupId>org.spigotmc</groupId>
+                    <artifactId>spigot-api</artifactId>
+                    <version>${spigot-classic.version}</version>
                     <scope>provided</scope>
                 </dependency>
             </dependencies>
@@ -197,10 +277,21 @@
                 <kotlin.jvmTarget>1.8</kotlin.jvmTarget>
                 <maven.compiler.source>1.8</maven.compiler.source>
                 <maven.compiler.target>1.8</maven.compiler.target>
-                <spigot-api.version>1.8.8-R0.1-SNAPSHOT</spigot-api.version>
             </properties>
             <build>
                 <plugins>
+                    <plugin>
+                        <groupId>org.jetbrains.kotlin</groupId>
+                        <artifactId>kotlin-maven-plugin</artifactId>
+                        <configuration>
+                            <sourceDirs>
+                                <sourceDir>${project.basedir}/src/main/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/spigot/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/bukkit/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/legacy/kotlin</sourceDir>
+                            </sourceDirs>
+                        </configuration>
+                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-shade-plugin</artifactId>
@@ -225,6 +316,10 @@
                                             <shadedPattern>org.cyuCBMclean.cyuclear.internal.pool</shadedPattern>
                                         </relocation>
                                         <relocation>
+                                            <pattern>com.mysql</pattern>
+                                            <shadedPattern>org.cyuCBMclean.cyuclear.internal.mysql</shadedPattern>
+                                        </relocation>
+                                        <relocation>
                                             <pattern>org.slf4j</pattern>
                                             <shadedPattern>org.cyuCBMclean.cyuclear.internal.slf4j</shadedPattern>
                                         </relocation>
@@ -235,6 +330,14 @@
                                         <relocation>
                                             <pattern>com.google.gson</pattern>
                                             <shadedPattern>org.cyuCBMclean.cyuclear.internal.gson</shadedPattern>
+                                        </relocation>
+                                        <relocation>
+                                            <pattern>com.google.protobuf</pattern>
+                                            <shadedPattern>org.cyuCBMclean.cyuclear.internal.protobuf</shadedPattern>
+                                        </relocation>
+                                        <relocation>
+                                            <pattern>google.protobuf</pattern>
+                                            <shadedPattern>org.cyuCBMclean.cyuclear.internal.googleprotobuf</shadedPattern>
                                         </relocation>
                                     </relocations>
                                     <transformers>
@@ -261,26 +364,53 @@
                 <dependency>
                     <groupId>org.spigotmc</groupId>
                     <artifactId>spigot-api</artifactId>
-                    <version>${spigot-api.version}</version>
+                    <version>${spigot-legacy.version}</version>
                     <scope>provided</scope>
                 </dependency>
             </dependencies>
         </profile>
-
         <profile>
-            <id>modern-api-check</id>
-            <properties>
-                <platform.name>paper</platform.name>
-                <platform.source.name>paper</platform.source.name>
-                <folia.supported>false</folia.supported>
-                <spigot-api.version>1.20.1-R0.1-SNAPSHOT</spigot-api.version>
-            </properties>
+            <id>verify</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.jetbrains.kotlin</groupId>
+                        <artifactId>kotlin-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>test-compile</id>
+                                <phase>test-compile</phase>
+                                <goals>
+                                    <goal>test-compile</goal>
+                                </goals>
+                                <configuration>
+                                    <sourceDirs>
+                                        <sourceDir>${project.basedir}/src/test/kotlin</sourceDir>
+                                    </sourceDirs>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
             <dependencies>
                 <dependency>
-                    <groupId>org.spigotmc</groupId>
-                    <artifactId>spigot-api</artifactId>
-                    <version>${spigot-api.version}</version>
-                    <scope>provided</scope>
+                    <groupId>org.junit.jupiter</groupId>
+                    <artifactId>junit-jupiter-api</artifactId>
+                    <version>5.11.4</version>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.junit.jupiter</groupId>
+                    <artifactId>junit-jupiter-engine</artifactId>
+                    <version>5.11.4</version>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.junit.jupiter</groupId>
+                    <artifactId>junit-jupiter-params</artifactId>
+                    <version>5.11.4</version>
+                    <scope>test</scope>
                 </dependency>
             </dependencies>
         </profile>

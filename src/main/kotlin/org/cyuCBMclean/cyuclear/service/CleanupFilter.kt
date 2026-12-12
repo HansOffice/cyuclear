@@ -57,7 +57,11 @@ object CleanupFilter {
         HEURISTIC_TRADED_VILLAGER("交易村民保护", "Traded Villager Protection"),
         HEURISTIC_WORKSTATION_VILLAGER("工位村民保护", "Workstation Villager Protection"),
         HEURISTIC_IRON_FARM_VILLAGER("刷铁机村民保护", "Iron Farm Villager Protection"),
-        HEURISTIC_POWERED_VEHICLE("动力载具保护", "Powered Vehicle Protection");
+        HEURISTIC_POWERED_VEHICLE("动力载具保护", "Powered Vehicle Protection"),
+        POKEMON_PROTECT("宝可梦保护", "Pokémon Protection"),
+        MOD_PROTECT("模组实体保护", "Mod Entity Protection"),
+        VEHICLE_STACK_EXCESS("单方块载具超限清理", "Per-Block Vehicle Stack Cleanup"),
+        MOB_STACK_EXCESS("单方块生物超限清理", "Per-Block Mob Stack Cleanup");
 
         val title: String
             get() = if (org.cyuCBMclean.cyuclear.config.Language.isEnglish) titleEn else titleCn
@@ -296,7 +300,10 @@ object CleanupFilter {
         }
 
         if (!bypassAllOrdinaryProtections) {
-            ordinaryProtectionReason(entity, namespaceId, rawName, pokemonOwned, emptySet())?.let { return it }
+            ordinaryProtectionReason(entity, namespaceId, rawName, pokemonOwned, emptySet())?.let {
+                trace?.add("普通保护", "命中 ${it.reason}")
+                return it
+            }
             trace?.add("普通保护", "未命中")
         } else {
             trace?.add("普通保护", "MythicMobs 已配置绕过")
@@ -329,6 +336,20 @@ object CleanupFilter {
             }
             Settings.DefaultAction.KEEP -> FilterDecision(false, displayId, "默认保留", ReasonKey.DEFAULT_KEEP)
         }
+    }
+
+    fun isEntityProtectedForStack(entity: Entity, namespaceId: String): Boolean {
+        if (Settings.entityProtectMatcher.matchesNormalized(namespaceId)) return true
+        if (AreaRules.hasEntityFilterRules()) {
+            val loc = entity.location
+            val world = loc.world
+            if (world != null) {
+                val areaRule = AreaRules.find(world.name, loc.blockX, loc.blockY, loc.blockZ)
+                val areaDecision = areaRule?.entities?.decide(listOf(namespaceId), areaRule.name)
+                if (areaDecision != null && !areaDecision.remove) return true
+            }
+        }
+        return false
     }
 
     private fun heuristicDecision(
@@ -368,6 +389,16 @@ object CleanupFilter {
         }
         if (Settings.entityPokemonIgnorePlayerOwned && EntityDetailRules.Protection.PLAYER_OWNED_POKEMON !in bypasses && pokemonOwned) {
             return FilterDecision(false, namespaceId, "玩家拥有的宝可梦保护", ReasonKey.PLAYER_OWNED_POKEMON)
+        }
+        PokemonEntityHook.evaluateProtection(
+            entity,
+            namespaceId,
+            EntityDetailRules.Protection.PLAYER_OWNED_POKEMON in bypasses
+        )?.let { reason ->
+            return FilterDecision(false, namespaceId, reason, ReasonKey.POKEMON_PROTECT)
+        }
+        org.cyuCBMclean.cyuclear.bridge.ModEnvironment.evaluateModProtection(entity, namespaceId)?.let { reason ->
+            return FilterDecision(false, namespaceId, reason, ReasonKey.MOD_PROTECT)
         }
         return null
     }
@@ -469,16 +500,17 @@ object CleanupFilter {
         val rawLore = if (loreRules.hasRules || areaLoreEnabled || namedRules.itemUsesLore) ItemText.loreLines(stack) else emptyList()
         val hasCustomName = rawName != null
 
-        val areaNameTexts = if (areaNameEnabled && rawName != null) {
-            ItemText.normalize(rawName, areaRule!!.itemNames.colorMode)
+        val activeAreaRule = areaRule
+        val areaNameTexts = if (areaNameEnabled && rawName != null && activeAreaRule != null) {
+            ItemText.normalize(rawName, activeAreaRule.itemNames.colorMode)
                 .takeIf { it.isNotEmpty() }
                 ?.let { listOf(it) }
                 .orEmpty()
         } else {
             emptyList()
         }
-        val areaLoreTexts = if (areaLoreEnabled && rawLore.isNotEmpty()) {
-            rawLore.map { ItemText.normalize(it, areaRule!!.itemLores.colorMode) }.filter { it.isNotEmpty() }
+        val areaLoreTexts = if (areaLoreEnabled && rawLore.isNotEmpty() && activeAreaRule != null) {
+            rawLore.map { ItemText.normalize(it, activeAreaRule.itemLores.colorMode) }.filter { it.isNotEmpty() }
         } else {
             emptyList()
         }
@@ -496,14 +528,12 @@ object CleanupFilter {
         }
 
         val revision = Settings.filterRevision
-        val cacheName = normalizedName ?: rawName.takeIf { namedRules.itemUsesName }
-        val cacheLore = if (loreTexts.isNotEmpty()) loreTexts else if (namedRules.itemUsesLore) rawLore else emptyList()
+        val idKey = if (ids.size == 1) id else ids.joinToString("\u0003")
         val namedRulesNeedContext = namedRules.itemUsesName || namedRules.itemUsesLore || namedRules.itemUsesContext
         val cacheKey = if (textRulesActive || areaRule != null || namedRulesNeedContext) {
-            id + '\u0000' + (areaRule?.name.orEmpty()) + '\u0000' + ItemText.cacheKey(cacheName, cacheLore) +
-                '\u0000' + ItemText.cacheKey(areaNameTexts.firstOrNull(), areaLoreTexts)
+            idKey + '\u0000' + (areaRule?.name.orEmpty()) + '\u0000' + ItemText.cacheKey(rawName, rawLore, hasCustomName)
         } else {
-            id
+            idKey
         }
         val cacheAllowed = !namedRules.itemUsesContext
         if (trace == null && cacheAllowed) {

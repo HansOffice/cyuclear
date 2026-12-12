@@ -5,6 +5,7 @@ import org.bukkit.Bukkit
 import org.bukkit.World
 import org.bukkit.entity.Item
 import org.cyuCBMclean.cyuclear.Cyuclear
+import org.cyuCBMclean.cyuclear.bridge.StackerBridge
 import org.cyuCBMclean.cyuclear.bridge.pokemon.PokemonEntityHook
 import org.cyuCBMclean.cyuclear.config.Settings
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -66,7 +67,8 @@ object PreviewScanner {
     }
 
     fun stop() {
-        synchronized(stateLock) {
+        val releaseHold = synchronized(stateLock) {
+            val wasRunning = scanRunning
             scanGeneration.incrementAndGet()
             pendingGeneration.set(0L)
             startPending.set(false)
@@ -78,8 +80,9 @@ object PreviewScanner {
             activeSession = null
             collector = null
             scanRunning = false
-            PokemonEntityHook.endScanHold()
+            wasRunning
         }
+        if (releaseHold) PokemonEntityHook.endScanHold()
     }
 
     private fun startOnGlobal(
@@ -164,8 +167,8 @@ object PreviewScanner {
             activeTasks.get() < Settings.foliaMaxActiveRegionTasks
         ) {
             val ref = chunkQueue.poll() ?: break
-            remainingQueue.decrementAndGet()
             activeTasks.incrementAndGet()
+            remainingQueue.decrementAndGet()
             dispatchedThisTick++
 
             try {
@@ -211,12 +214,12 @@ object PreviewScanner {
             if (entity is Item) {
                 if (!cleanItems) continue
                 val decision = CleanupFilter.explainItem(entity)
-                if (decision.remove) report.removeItems.incrementAndGet()
+                if (decision.remove) report.removeItems.addAndGet(StackerBridge.quantity(entity))
                 report.record(decision)
             } else {
                 if (!cleanEntities) continue
                 val decision = CleanupFilter.explainEntity(entity)
-                if (decision.remove) report.removeEntities.incrementAndGet()
+                if (decision.remove) report.removeEntities.addAndGet(StackerBridge.quantity(entity))
                 report.record(decision)
             }
         }

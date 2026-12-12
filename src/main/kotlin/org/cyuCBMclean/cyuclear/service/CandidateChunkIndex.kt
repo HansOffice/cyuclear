@@ -9,7 +9,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 object CandidateChunkIndex {
-    data class Key(val worldId: UUID, val x: Int, val z: Int)
     data class Selection(val candidates: List<ChunkCoord>, val fullScan: Boolean)
     data class ChunkCoord(val world: World, val x: Int, val z: Int)
 
@@ -66,10 +65,11 @@ object CandidateChunkIndex {
     class Collector internal constructor(
         val fullScan: Boolean,
         private val worlds: List<World>,
-        private val candidateCoords: List<ChunkCoord>?
+        private val candidateCoords: List<ChunkCoord>?,
+        private val consumeOnPoll: Boolean = false
     ) {
         private var worldIndex = 0
-        private var snapshot: Array<Chunk>? = null
+        private var snapshot: List<ChunkCoord>? = null
         private var snapshotIndex = 0
         private var candidateIndex = 0
         private var finished = false
@@ -85,8 +85,8 @@ object CandidateChunkIndex {
 
         private fun drainFull(limit: Int, result: ArrayList<ChunkCoord>) {
             while (result.size < limit) {
-                val chunks = snapshot
-                if (chunks == null || snapshotIndex >= chunks.size) {
+                val coords = snapshot
+                if (coords == null || snapshotIndex >= coords.size) {
                     snapshot = null
                     snapshotIndex = 0
                     if (worldIndex >= worlds.size) {
@@ -95,12 +95,18 @@ object CandidateChunkIndex {
                     }
                     val world = worlds[worldIndex++]
                     if (!Settings.isWorldEnabled(world.name)) continue
-                    snapshot = world.loadedChunks
+                    val loaded = world.loadedChunks
+                    val nextCoords = ArrayList<ChunkCoord>(loaded.size)
+                    for (chunk in loaded) {
+                        nextCoords.add(ChunkCoord(world, chunk.x, chunk.z))
+                    }
+                    snapshot = nextCoords
                     continue
                 }
-                val chunk = chunks[snapshotIndex++]
-                result += ChunkCoord(chunk.world, chunk.x, chunk.z)
-                consume(chunk.world.uid, chunk.x, chunk.z)
+                val coord = coords[snapshotIndex++]
+                if (!coord.world.isChunkLoaded(coord.x, coord.z)) continue
+                result += coord
+                if (consumeOnPoll) consume(coord.world.uid, coord.x, coord.z)
             }
         }
 
@@ -115,7 +121,7 @@ object CandidateChunkIndex {
                 if (!Settings.isWorldEnabled(coord.world.name)) continue
                 if (!coord.world.isChunkLoaded(coord.x, coord.z)) continue
                 result += coord
-                consume(coord.world.uid, coord.x, coord.z)
+                if (consumeOnPoll) consume(coord.world.uid, coord.x, coord.z)
             }
             if (candidateIndex >= coords.size) finished = true
         }
@@ -130,14 +136,10 @@ object CandidateChunkIndex {
         }
     }
 
-    fun fullScanCollector(): Collector = Collector(true, Bukkit.getWorlds(), null)
+    fun fullScanCollector(): Collector = Collector(true, Bukkit.getWorlds(), null, consumeOnPoll = false)
 
     fun consume(worldUid: UUID, x: Int, z: Int) {
         candidatesByWorld[worldUid]?.remove(packCoord(x, z))
-    }
-
-    fun consume(key: Key) {
-        consume(key.worldId, key.x, key.z)
     }
 
     fun size(): Int {
@@ -152,8 +154,4 @@ object CandidateChunkIndex {
         candidatesByWorld.clear()
         scheduledCycles.set(0L)
     }
-
-    fun key(chunk: Chunk): Key = Key(chunk.world.uid, chunk.x, chunk.z)
-
-    fun key(world: World, x: Int, z: Int): Key = Key(world.uid, x, z)
 }

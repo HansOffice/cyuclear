@@ -27,33 +27,33 @@ object BinMenuDefinition {
     fun load() {
         MenuIconFactory.reload()
 
-        val file = File(Cyuclear.instance.dataFolder, "menu/bin.yml")
+        val file = File(Cyuclear.instance.dataFolder, "menus/bin.yml")
         if (!file.exists()) {
             val oldFile = File(Cyuclear.instance.dataFolder, "bin-menu.yml")
             if (oldFile.exists()) {
                 file.parentFile.mkdirs()
                 oldFile.copyTo(file, overwrite = false)
-                Cyuclear.instance.logger.info("已将 bin-menu.yml 迁移到 menu/bin.yml，旧文件仍保留")
+                Cyuclear.instance.logger.info("已将 bin-menu.yml 迁移到 menus/bin.yml，旧文件仍保留")
             } else {
-                Cyuclear.instance.saveResource("menu/bin.yml", false)
+                org.cyuCBMclean.cyuclear.config.LocaleResources.saveLocalizedResource("menus/bin.yml", file)
             }
         }
 
         val config = YamlConfiguration.loadConfiguration(file)
-        val title = ColorUtils.color(config.getString("title", "&8CYUCLEAR | 虚空垃圾桶 ({page}/{total})")!!)
+        val title = ColorUtils.color(config.getString("title") ?: "&8CYUCLEAR | 虚空垃圾桶 ({page}/{total})")
         if (config.contains("rows")) {
-            Cyuclear.instance.logger.warning("menu/bin.yml 的 rows 已停止使用，菜单高度现在由 layout 行数决定，请删除 rows")
+            Cyuclear.instance.logger.warning("menus/bin.yml 的 rows 已停止使用，菜单高度现在由 layout 行数决定，请删除 rows")
         }
 
         val loadedLayout = config.getStringList("layout")
         val layout = when {
             loadedLayout.isEmpty() -> {
-                Cyuclear.instance.logger.warning("menu/bin.yml 缺少 layout，已临时使用一行空菜单")
+                Cyuclear.instance.logger.warning("menus/bin.yml 缺少 layout，已临时使用一行空菜单")
                 listOf("         ")
             }
             else -> {
                 if (loadedLayout.size > 6) {
-                    Cyuclear.instance.logger.warning("menu/bin.yml 的 layout 超过 6 行，只会读取前 6 行")
+                    Cyuclear.instance.logger.warning("menus/bin.yml 的 layout 超过 6 行，只会读取前 6 行")
                 }
                 loadedLayout.take(6)
             }
@@ -66,7 +66,7 @@ object BinMenuDefinition {
                 val symbol = key.firstOrNull() ?: continue
                 val section = itemsSection.getConfigurationSection(key) ?: continue
                 val actions = section.getStringList("actions")
-                val itemKey = "menu/bin.yml:items.$key"
+                val itemKey = "menus/bin.yml:items.$key"
                 MenuActionExecutor.validate(actions, itemKey)
                 loadedButtons[symbol] = Button(MenuItemTemplate.from(section, itemKey), actions)
             }
@@ -78,6 +78,11 @@ object BinMenuDefinition {
         private val template: MenuItemTemplate,
         val actions: List<String>
     ) {
+        fun shouldShow(hasPrev: Boolean, hasNext: Boolean): Boolean = template.shouldShow(hasPrev, hasNext)
+
         fun render(player: Player) = template.render(player)
+
+        fun render(player: Player, page: Int, pages: Int): org.bukkit.inventory.ItemStack =
+            ConfiguredMenu.applyPagePlaceholders(template.render(player), page, pages)
     }
 }

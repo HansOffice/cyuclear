@@ -27,7 +27,8 @@ object DepositBufferMenu : Listener {
     class Holder(
         override val playerId: UUID,
         override val sessionId: UUID,
-        val page: Int
+        val page: Int,
+        val totalPages: Int = 1
     ) : InventoryHolder, DepositBufferSessionView {
         val entryItems = HashMap<Int, ItemStack>()
         lateinit var menuInventory: Inventory
@@ -37,7 +38,7 @@ object DepositBufferMenu : Listener {
     private lateinit var template: ConfiguredMenu
 
     fun load() {
-        template = ConfiguredMenu.load("menu/deposit-buffer.yml")
+        template = ConfiguredMenu.load("menus/deposit-buffer.yml")
     }
 
     fun open(player: Player, requestedPage: Int = 0) {
@@ -53,14 +54,18 @@ object DepositBufferMenu : Listener {
         val contentSlots = template.slots('*')
         val totalPages = DepositBufferManager.pageCount(player, sessionId, contentSlots.size)
         val page = requestedPage.coerceIn(0, totalPages - 1)
-        val holder = Holder(player.uniqueId, sessionId, page)
+        val holder = Holder(player.uniqueId, sessionId, page, totalPages)
         val title = template.title
             .replace("{page}", (page + 1).toString())
             .replace("{total}", totalPages.toString())
         val inventory = Bukkit.createInventory(holder, template.size, title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, player)
+        template.drawInto(inventory, player, page > 0, page < totalPages - 1, page + 1, totalPages)
         render(holder, player)
+        val currentHolder = player.openInventory.topInventory.holder as? Holder
+        if (currentHolder != null && currentHolder.sessionId == sessionId) {
+            DepositBufferManager.prepareTransition(player, sessionId)
+        }
         player.openInventory(inventory)
     }
 
@@ -76,20 +81,22 @@ object DepositBufferMenu : Listener {
         if (event.clickedInventory == event.view.bottomInventory) {
             if (event.isShiftClick) {
                 event.isCancelled = true
+                if (!MenuClickGuard.allow(player.uniqueId)) return
                 stageFromInventory(event, player, holder)
             }
             return
         }
         event.isCancelled = true
         if (event.clickedInventory != event.view.topInventory) return
+        if (!MenuClickGuard.allow(player.uniqueId)) return
         val slot = event.rawSlot
         if (template.dispatch(
                 player,
                 slot,
                 MenuActionBindings(
                     refresh = { target -> refresh(target, holder) },
-                    openPreviousPage = { target -> navigate(target, holder, holder.page - 1) },
-                    openNextPage = { target -> navigate(target, holder, holder.page + 1) },
+                    openPreviousPage = if (holder.page > 0) ({ target -> navigate(target, holder, holder.page - 1) }) else null,
+                    openNextPage = if (holder.page < holder.totalPages - 1) ({ target -> navigate(target, holder, holder.page + 1) }) else null,
                     defaultClick = { target -> clickDefault(target, holder, slot, event.click) }
                 )
             )
@@ -99,7 +106,8 @@ object DepositBufferMenu : Listener {
 
     private fun clickDefault(player: Player, holder: Holder, slot: Int, click: ClickType) {
         when {
-            slot in template.slots('P') -> navigate(player, holder, holder.page - 1)
+            slot in template.slots('L') -> navigate(player, holder, holder.page - 1)
+            slot in template.slots('P') -> refresh(player, holder)
             slot in template.slots('N') -> navigate(player, holder, holder.page + 1)
             slot in template.slots('C') -> confirm(player, holder)
             slot in template.slots('X') -> cancel(player, holder)
@@ -129,7 +137,23 @@ object DepositBufferMenu : Listener {
         }
     }
 
+    private fun canStageOrConfirm(player: Player): Boolean {
+        if (!org.cyuCBMclean.cyuclear.service.ActivationService.isActive()) {
+            player.sendMessage(Language.get("plugin-disabled"))
+            return false
+        }
+        val depositPerm = org.cyuCBMclean.cyuclear.config.BinEntryRules.playerDepositPermission
+        val hasUse = player.hasPermission("cyuclear.use") || player.hasPermission("cyuclear.admin")
+        val hasDeposit = depositPerm.isBlank() || player.hasPermission(depositPerm)
+        if (!hasUse || !hasDeposit) {
+            player.sendMessage(Language.get("no-permission"))
+            return false
+        }
+        return true
+    }
+
     private fun stageFromInventory(event: InventoryClickEvent, player: Player, holder: Holder) {
+        if (!canStageOrConfirm(player)) return
         if (event.click != ClickType.LEFT && event.click != ClickType.RIGHT &&
             event.click != ClickType.SHIFT_LEFT && event.click != ClickType.SHIFT_RIGHT
         ) return
@@ -169,11 +193,11 @@ object DepositBufferMenu : Listener {
     private fun navigate(player: Player, holder: Holder, page: Int) {
         val total = DepositBufferManager.pageCount(player, holder.sessionId, template.slots('*').size)
         if (page !in 0 until total) return
-        DepositBufferManager.prepareTransition(player, holder.sessionId)
         open(player, holder.sessionId, page)
     }
 
     private fun confirm(player: Player, holder: Holder) {
+        if (!canStageOrConfirm(player)) return
         val result = DepositBufferManager.confirm(player, holder.sessionId)
         when (result.status) {
             DepositBufferManager.ConfirmStatus.COMMITTED -> {
@@ -187,6 +211,7 @@ object DepositBufferMenu : Listener {
                 player.sendMessage(Language.get(decision?.messageKey ?: "bin-buffer-confirm-failed", "reason" to reason))
             }
             DepositBufferManager.ConfirmStatus.LIMIT -> player.sendMessage(Language.get("bin-deposit-limit"))
+            DepositBufferManager.ConfirmStatus.PERSIST_FAILED -> player.sendMessage(Language.get("bin-buffer-persist-failed"))
             DepositBufferManager.ConfirmStatus.DISABLED -> player.sendMessage(Language.get("bin-buffer-disabled"))
             DepositBufferManager.ConfirmStatus.CLUSTER_DISABLED -> player.sendMessage(Language.get("bin-deposit-cluster-disabled"))
             DepositBufferManager.ConfirmStatus.EMPTY,
@@ -274,7 +299,6 @@ object DepositBufferMenu : Listener {
     private fun refresh(player: Player, holder: Holder) {
         val total = DepositBufferManager.pageCount(player, holder.sessionId, template.slots('*').size)
         val page = holder.page.coerceIn(0, total - 1)
-        DepositBufferManager.prepareTransition(player, holder.sessionId)
         open(player, holder.sessionId, page)
     }
 
@@ -304,17 +328,6 @@ object DepositBufferMenu : Listener {
             }
             holder.menuInventory.setItem(slot, display)
             holder.entryItems[slot] = baseItem.clone()
-        }
-    }
-
-    private fun drawTemplate(inventory: Inventory, player: Player) {
-        for ((row, line) in template.layout.withIndex()) {
-            for (column in 0 until minOf(9, line.length)) {
-                val symbol = line[column]
-                if (symbol == '*' || symbol == ' ') continue
-                val item = template.item(symbol, player) ?: continue
-                inventory.setItem(row * 9 + column, item)
-            }
         }
     }
 }

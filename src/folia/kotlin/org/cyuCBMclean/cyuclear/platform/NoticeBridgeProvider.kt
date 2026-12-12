@@ -22,7 +22,7 @@ private object FoliaNoticeBridge : NoticeBridge {
     override val supportsActionBar: Boolean = true
 
     override fun sendActionBar(plugin: Plugin, players: Collection<Player>, message: String) {
-        if (message.isBlank() || players.isEmpty()) return
+        if (!plugin.isEnabled || message.isBlank() || players.isEmpty()) return
         val component = legacySerializer.deserialize(message)
         for (player in players) {
             CyuScheduler.runEntityTask(plugin, player, Runnable {
@@ -49,6 +49,8 @@ private class FoliaNoticeBossBar(
     private var title: String = initialTitle
     @Volatile
     private var progress: Double = 1.0
+    @Volatile
+    private var cleared: Boolean = false
 
     override fun update(title: String, progress: Double) {
         this.title = title
@@ -56,13 +58,17 @@ private class FoliaNoticeBossBar(
     }
 
     override fun addOnlinePlayers(plugin: Plugin, players: Collection<Player>) {
+        if (cleared || !plugin.isEnabled) return
         val onlineIds = players.asSequence().map { it.uniqueId }.toSet()
         bars.keys.removeIf { it !in onlineIds }
 
         for (player in players) {
             CyuScheduler.runEntityTask(plugin, player, Runnable {
-                if (!player.isOnline) {
-                    bars.remove(player.uniqueId)
+                if (cleared || !player.isOnline) {
+                    bars.remove(player.uniqueId)?.let {
+                        it.removePlayer(player)
+                        it.isVisible = false
+                    }
                     return@Runnable
                 }
 
@@ -78,8 +84,18 @@ private class FoliaNoticeBossBar(
     }
 
     override fun clear(plugin: Plugin) {
+        cleared = true
         val snapshot = bars.toMap()
         bars.clear()
+        if (!plugin.isEnabled) {
+            for ((_, bar) in snapshot) {
+                runCatching {
+                    bar.removeAll()
+                    bar.isVisible = false
+                }
+            }
+            return
+        }
         for ((uuid, bar) in snapshot) {
             val player = Bukkit.getPlayer(uuid) ?: continue
             CyuScheduler.runEntityTask(plugin, player, Runnable {

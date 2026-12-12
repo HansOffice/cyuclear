@@ -2,7 +2,9 @@ package org.cyuCBMclean.cyuclear.bridge
 
 import org.bukkit.Bukkit
 import org.bukkit.entity.Entity
+import org.bukkit.entity.EntityType
 import java.lang.reflect.Method
+import java.util.EnumSet
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -29,15 +31,27 @@ object CraftEngineFurnitureHook {
         val expiresAt: Long
     )
 
+    private val FURNITURE_CARRIER_TYPES: EnumSet<EntityType> = EnumSet.noneOf(EntityType::class.java).apply {
+        for (name in arrayOf(
+            "ITEM_DISPLAY", "BLOCK_DISPLAY", "TEXT_DISPLAY", "INTERACTION",
+            "ARMOR_STAND", "SHULKER", "SLIME", "ITEM_FRAME", "GLOW_ITEM_FRAME", "MARKER"
+        )) {
+            runCatching { EntityType.valueOf(name) }.getOrNull()?.let(::add)
+        }
+    }
+
     private val emptyLookup = Lookup(false, null)
     private val cache = ConcurrentHashMap<UUID, CacheEntry>()
     private const val CACHE_TTL_MS = 3_000L
     private const val CACHE_MAX = 4_096
+    private const val PROBE_RETRY_MS = 10_000L
 
     @Volatile
     private var api: Api? = null
     @Volatile
-    private var unavailable: Boolean = false
+    private var incompatible: Boolean = false
+    @Volatile
+    private var nextProbeAt: Long = 0L
 
     fun isAvailable(): Boolean = resolveApi() != null
 
@@ -48,6 +62,9 @@ object CraftEngineFurnitureHook {
     fun emptyLookup(): Lookup = emptyLookup
 
     fun lookup(entity: Entity): Lookup {
+        if (entity.type !in FURNITURE_CARRIER_TYPES) {
+            return emptyLookup
+        }
         val api = resolveApi() ?: return emptyLookup
         val now = System.currentTimeMillis()
         val cached = cache[entity.uniqueId]
@@ -63,7 +80,8 @@ object CraftEngineFurnitureHook {
     fun clearCache() {
         cache.clear()
         api = null
-        unavailable = false
+        incompatible = false
+        nextProbeAt = 0L
     }
 
     private fun resolveLookup(api: Api, entity: Entity): Lookup {
@@ -106,17 +124,20 @@ object CraftEngineFurnitureHook {
     }
 
     private fun resolveApi(): Api? {
-        if (unavailable) return null
         api?.let { return it }
+        if (incompatible) return null
+        val now = System.currentTimeMillis()
+        if (now < nextProbeAt) return null
         if (!isPluginEnabled()) {
-            unavailable = true
+            nextProbeAt = now + PROBE_RETRY_MS
             return null
         }
         synchronized(this) {
             api?.let { return it }
+            if (incompatible) return null
             val resolved = createApi()
             if (resolved == null) {
-                unavailable = true
+                incompatible = true
                 return null
             }
             api = resolved

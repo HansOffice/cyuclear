@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 object DepositBufferManager {
 
@@ -31,7 +32,8 @@ object DepositBufferManager {
         DISABLED,
         CLUSTER_DISABLED,
         DENIED,
-        LIMIT
+        LIMIT,
+        PERSIST_FAILED
     }
 
     data class ConfirmResult(
@@ -74,6 +76,7 @@ object DepositBufferManager {
         val playerId: UUID,
         val sessionId: UUID,
         val items: LinkedHashMap<ItemStack, Int>,
+        var epoch: Long = resetEpoch.get(),
         var state: State = State.PENDING,
         var suppressClose: Int = 0
     )
@@ -92,7 +95,8 @@ object DepositBufferManager {
     private const val DIRECTORY = "deposit-buffer"
     private const val FORMAT_VERSION = 1
     private val sessions = ConcurrentHashMap<UUID, Session>()
-    private val locks = ConcurrentHashMap<UUID, Any>()
+    private val lockStripes = Array(256) { Any() }
+    private val resetEpoch = AtomicLong(0L)
 
     fun stage(player: Player, source: ItemStack): StageStatus {
         if (source.type == Material.AIR || source.amount <= 0) return StageStatus.INVALID
@@ -128,8 +132,9 @@ object DepositBufferManager {
         synchronized(lockFor(playerId)) {
             val session = sessions[playerId] ?: return ConfirmResult(ConfirmStatus.NO_SESSION)
             if (session.sessionId != sessionId) return ConfirmResult(ConfirmStatus.NO_SESSION)
+            if (session.epoch != resetEpoch.get()) return ConfirmResult(ConfirmStatus.NO_SESSION)
             if (session.state == State.COMMITTED) return ConfirmResult(ConfirmStatus.COMMITTED)
-            if (!Settings.enabled || !Settings.binEnabled || !Settings.itemModuleEnabled || !Settings.binDepositBufferEnabled) {
+            if (!Settings.enabled || !Settings.binEnabled || !Settings.itemModuleEnabled || !Settings.binDepositBufferEnabled || !VoidBinManager.isOpen()) {
                 return ConfirmResult(ConfirmStatus.DISABLED)
             }
             if (Settings.clusterEnabled) return ConfirmResult(ConfirmStatus.CLUSTER_DISABLED)
@@ -141,10 +146,19 @@ object DepositBufferManager {
             }
 
             val entries = session.items.map { it.key.clone() to it.value }
-            if (!VoidBinManager.storeManualBatch(entries)) return ConfirmResult(ConfirmStatus.LIMIT)
-
             session.state = State.COMMITTED
-            persistLocked(session)
+            if (!persistLocked(session)) {
+                session.state = State.PENDING
+                Cyuclear.instance.logger.severe("玩家 ${player.name} 投放缓冲区提交状态写入失败，已取消本次提交以防刷物")
+                return ConfirmResult(ConfirmStatus.PERSIST_FAILED)
+            }
+            if (!VoidBinManager.storeManualBatch(entries)) {
+                session.state = State.PENDING
+                if (!persistLocked(session)) {
+                    Cyuclear.instance.logger.warning("玩家 ${player.name} 投放缓冲区回滚待提交状态写盘失败")
+                }
+                return ConfirmResult(ConfirmStatus.LIMIT)
+            }
             return ConfirmResult(ConfirmStatus.COMMITTED)
         }
     }
@@ -243,7 +257,8 @@ object DepositBufferManager {
                     remainingAmount = remainingAmount,
                     bufferEmpty = bufferEmpty
                 )
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                Cyuclear.instance.logger.warning("退回单条个人投放缓冲区物品失败：${error.message}")
                 restoreInventory(player, applied)
                 session.items.clear()
                 session.items.putAll(backup)
@@ -333,9 +348,12 @@ object DepositBufferManager {
     }
 
     fun onQuit(player: Player) {
-        synchronized(lockFor(player.uniqueId)) {
-            val session = sessionOrLoadLocked(player.uniqueId) ?: return
-            persistLocked(session)
+        val playerId = player.uniqueId
+        synchronized(lockFor(playerId)) {
+            val session = sessions.remove(playerId)
+            if (session != null) {
+                persistLocked(session)
+            }
         }
     }
 
@@ -344,13 +362,17 @@ object DepositBufferManager {
     }
 
     fun returnAll(reason: String) {
-        for ((playerId, session) in sessions) {
+        resetEpoch.incrementAndGet()
+        val activePlayerIds = sessions.keys.toList()
+        for (playerId in activePlayerIds) {
             synchronized(lockFor(playerId)) {
-                persistLocked(session)
+                sessions[playerId]?.let { persistLocked(it) }
             }
         }
+        if (activePlayerIds.isEmpty()) return
         CyuScheduler.runTask(Cyuclear.instance, Runnable {
-            for (player in Bukkit.getOnlinePlayers()) {
+            for (playerId in activePlayerIds) {
+                val player = Bukkit.getPlayer(playerId) ?: continue
                 CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
                     returnForReset(player, reason)
                 })
@@ -359,11 +381,13 @@ object DepositBufferManager {
     }
 
     fun shutdown() {
+        resetEpoch.incrementAndGet()
         for ((playerId, session) in sessions) {
             synchronized(lockFor(playerId)) {
                 persistLocked(session)
             }
         }
+        sessions.clear()
     }
 
     private fun returnForReset(player: Player, reason: String) {
@@ -379,7 +403,11 @@ object DepositBufferManager {
                 finishCommittedLocked(session)
                 ReturnResult()
             } else {
-                returnToInventoryLocked(player, session)
+                val res = returnToInventoryLocked(player, session)
+                if (res.remainingAmount > 0 && sessions[player.uniqueId] === session) {
+                    session.epoch = resetEpoch.get()
+                }
+                res
             }
             returned
         }
@@ -484,29 +512,47 @@ object DepositBufferManager {
             return ReturnResult(0, remaining, false)
         }
         val before = totalAmount(session.items)
-        val leftovers = ArrayList<ItemStack>()
-        for ((item, amount) in session.items) {
-            val give = item.clone().apply { this.amount = amount }
-            leftovers += player.inventory.addItem(give).values
-        }
+        val backup = copyItems(session.items)
         val remainingItems = LinkedHashMap<ItemStack, Int>()
-        for (leftover in leftovers) {
-            if (leftover.type == Material.AIR || leftover.amount <= 0) continue
-            val key = leftover.clone().apply { amount = 1 }
-            val existing = remainingItems.keys.firstOrNull { it.isSimilar(key) }
-            if (existing == null) remainingItems[key] = leftover.amount
-            else remainingItems[existing] = safeAdd(remainingItems[existing] ?: 0, leftover.amount)
-        }
-        session.items.clear()
-        session.items.putAll(remainingItems)
-        val remaining = totalAmount(remainingItems)
-        if (remaining <= 0) {
-            sessions.remove(session.playerId, session)
-            deleteFile(bufferFile(session.playerId))
-        } else {
+        val applied = ArrayList<InventoryChange>()
+        return try {
+            for ((item, amount) in session.items) {
+                if (amount <= 0) continue
+                val plan = planInventoryAddition(player, item, amount)
+                for (change in plan.changes) {
+                    player.inventory.setItem(change.slot, change.after.clone())
+                    applied += change
+                }
+                val leftoverAmount = amount - plan.acceptedAmount
+                if (leftoverAmount > 0) {
+                    val key = item.clone().apply { this.amount = 1 }
+                    val existing = remainingItems.keys.firstOrNull { it.isSimilar(key) }
+                    if (existing == null) remainingItems[key] = leftoverAmount
+                    else remainingItems[existing] = safeAdd(remainingItems[existing] ?: 0, leftoverAmount)
+                }
+            }
+            session.items.clear()
+            session.items.putAll(remainingItems)
+            if (!persistLocked(session)) {
+                restoreInventory(player, applied)
+                session.items.clear()
+                session.items.putAll(backup)
+                return ReturnResult(0, before, false)
+            }
+            val remaining = totalAmount(remainingItems)
+            if (remaining <= 0) {
+                sessions.remove(session.playerId, session)
+                deleteFile(bufferFile(session.playerId))
+            }
+            ReturnResult((before - remaining).coerceAtLeast(0), remaining, remaining <= 0)
+        } catch (error: Throwable) {
+            Cyuclear.instance.logger.warning("退回个人投放缓冲区失败：${error.message}")
+            restoreInventory(player, applied)
+            session.items.clear()
+            session.items.putAll(backup)
             persistLocked(session)
+            ReturnResult(0, before, false)
         }
-        return ReturnResult((before - remaining).coerceAtLeast(0), remaining, remaining <= 0)
     }
 
     private fun finishCommittedLocked(session: Session) {
@@ -558,7 +604,7 @@ object DepositBufferManager {
         }
     }
 
-    private fun lockFor(playerId: UUID): Any = locks.computeIfAbsent(playerId) { Any() }
+    private fun lockFor(playerId: UUID): Any = lockStripes[playerId.hashCode() and 0xFF]
 
     private fun copyItems(source: Map<ItemStack, Int>): LinkedHashMap<ItemStack, Int> = LinkedHashMap<ItemStack, Int>().also { target ->
         source.forEach { (item, amount) -> target[item.clone()] = amount }

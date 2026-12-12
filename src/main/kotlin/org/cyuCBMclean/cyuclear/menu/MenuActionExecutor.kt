@@ -5,6 +5,8 @@ import org.bukkit.entity.Player
 import org.cyuCBMclean.cyuclear.Cyuclear
 import org.cyuCBMclean.cyuclear.config.Language
 import org.cyuCBMclean.cyuclear.config.Settings
+import org.cyuCBMclean.cyuclear.cluster.ClusterManager
+import org.cyuCBMclean.cyuclear.service.ActivationService
 import org.cyuCBMclean.cyuclear.service.DepositBufferManager
 import org.cyuCBMclean.cyuclear.service.VoidBinManager
 import org.cyuCBMclean.cyuclear.platform.NoticeBridgeProvider
@@ -17,7 +19,9 @@ data class MenuActionBindings(
     val refresh: ((Player) -> Unit)? = null,
     val openPreviousPage: ((Player) -> Unit)? = null,
     val openNextPage: ((Player) -> Unit)? = null,
-    val defaultClick: ((Player) -> Unit)? = null
+    val defaultClick: ((Player) -> Unit)? = null,
+    val hasPrev: Boolean = openPreviousPage != null,
+    val hasNext: Boolean = openNextPage != null
 )
 
 object MenuActionExecutor {
@@ -26,8 +30,9 @@ object MenuActionExecutor {
 
     fun execute(player: Player, actions: List<String>, bindings: MenuActionBindings) {
         if (actions.isEmpty()) return
+        val expectedTop = player.openInventory.topInventory
         CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
-            if (!player.isOnline) return@Runnable
+            if (!player.isOnline || player.openInventory.topInventory !== expectedTop) return@Runnable
             for (rawAction in actions) {
                 val action = MenuTextResolver.resolve(player, rawAction).trim()
                 if (action.isNotEmpty()) executeAction(player, action, bindings)
@@ -43,7 +48,9 @@ object MenuActionExecutor {
                 action.equals("[default]", ignoreCase = true) ||
                     action.equals("[close]", ignoreCase = true) ||
                     action.equals("[refresh]", ignoreCase = true) ||
+                    action.equals("[prev-page]", ignoreCase = true) ||
                     action.equals("[prev_page]", ignoreCase = true) ||
+                    action.equals("[next-page]", ignoreCase = true) ||
                     action.equals("[next_page]", ignoreCase = true) -> Unit
 
                 action.startsWith("[open]", ignoreCase = true) -> {
@@ -70,8 +77,8 @@ object MenuActionExecutor {
             action.equals("[default]", ignoreCase = true) -> bindings.defaultClick?.invoke(player)
             action.equals("[close]", ignoreCase = true) -> player.closeInventory()
             action.equals("[refresh]", ignoreCase = true) -> bindings.refresh?.invoke(player)
-            action.equals("[prev_page]", ignoreCase = true) -> bindings.openPreviousPage?.invoke(player)
-            action.equals("[next_page]", ignoreCase = true) -> bindings.openNextPage?.invoke(player)
+            action.equals("[prev-page]", ignoreCase = true) || action.equals("[prev_page]", ignoreCase = true) -> bindings.openPreviousPage?.invoke(player)
+            action.equals("[next-page]", ignoreCase = true) || action.equals("[next_page]", ignoreCase = true) -> bindings.openNextPage?.invoke(player)
             action.startsWith("[open]", ignoreCase = true) -> openMenu(player, payload(action))
             action.startsWith("[player]", ignoreCase = true) -> {
                 val command = command(payload(action))
@@ -110,29 +117,55 @@ object MenuActionExecutor {
     private fun openMenu(player: Player, rawTarget: String) {
         when (rawTarget.trim().lowercase(Locale.ROOT)) {
             "bin" -> openBin(player)
-            "buffer", "deposit-buffer" -> DepositBufferMenu.open(player)
+            "buffer", "deposit-buffer" -> openBuffer(player)
             "admin", "rules", "runs", "hotspots" -> openAdminMenu(player, rawTarget.trim().lowercase(Locale.ROOT))
         }
     }
 
+    private fun openBuffer(player: Player) {
+        if (!player.hasPermission("cyuclear.use") && !player.hasPermission("cyuclear.admin")) {
+            player.sendMessage(Language.get("no-permission"))
+            return
+        }
+        if (!ActivationService.isActive()) {
+            player.sendMessage(Language.get("plugin-disabled"))
+            return
+        }
+        if (!Settings.binEnabled || !Settings.itemModuleEnabled || !Settings.binDepositBufferEnabled) {
+            player.sendMessage(Language.get("bin-buffer-disabled"))
+            return
+        }
+        if (Settings.clusterEnabled) {
+            player.sendMessage(Language.get("bin-deposit-cluster-disabled"))
+            return
+        }
+        DepositBufferMenu.open(player)
+    }
+
     fun openBin(player: Player, page: Int = 0): Boolean {
+        if (!player.hasPermission("cyuclear.use") && !player.hasPermission("cyuclear.admin")) {
+            player.sendMessage(Language.get("no-permission"))
+            return false
+        }
+        if (!ActivationService.isActive()) {
+            player.sendMessage(Language.get("plugin-disabled"))
+            return false
+        }
         if (!Settings.binEnabled || !Settings.itemModuleEnabled) {
             player.sendMessage(Language.get("bin-not-enabled"))
+            return false
+        }
+        if (Settings.clusterEnabled && !ClusterManager.isActive()) {
+            player.sendMessage(Language.get("bin-sync-unavailable"))
             return false
         }
         if (Settings.binDepositBufferEnabled && DepositBufferManager.hasPending(player)) {
             DepositBufferMenu.open(player)
             return true
         }
-        if (!Settings.binAlwaysOpen) {
-            if (VoidBinManager.expireTime == 0L) {
-                player.sendMessage(Language.get("bin-empty"))
-                return false
-            }
-            if (System.currentTimeMillis() > VoidBinManager.expireTime) {
-                player.sendMessage(Language.get("bin-expired"))
-                return false
-            }
+        if (!VoidBinManager.isOpen()) {
+            player.sendMessage(Language.get(if (VoidBinManager.expireTime == 0L) "bin-empty" else "bin-expired"))
+            return false
         }
         BinMenu(page).open(player)
         return true

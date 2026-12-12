@@ -5,7 +5,8 @@ import org.cyuCBMclean.cyuclear.cluster.BuildInfo
 object ServerEnv {
 
     val supportsHexColors: Boolean by lazy {
-        val parts = BuildInfo.minecraftVersion
+        val version = runCatching { BuildInfo.minecraftVersion }.getOrDefault("1.21")
+        val parts = version
             .split('.')
             .mapNotNull { it.toIntOrNull() }
 

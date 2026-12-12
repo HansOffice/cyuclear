@@ -1,8 +1,7 @@
 package org.cyuCBMclean.cyuclear.menu
 
-import me.clip.placeholderapi.PlaceholderAPI
-import org.bukkit.Bukkit
 import org.bukkit.entity.Player
+import org.cyuCBMclean.cyuclear.bridge.PapiBridge
 
 object MenuTextResolver {
 
@@ -14,9 +13,9 @@ object MenuTextResolver {
                 .replace("%player_name%", player.name)
                 .replace("%player_uuid%", player.uniqueId.toString())
         }
-        if (player == null || '%' !in text || !Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+        if (player == null || '%' !in text) {
             return text
         }
-        return runCatching { PlaceholderAPI.setPlaceholders(player, text) }.getOrDefault(text)
+        return PapiBridge.applyPlaceholders(player, text)
     }
 }

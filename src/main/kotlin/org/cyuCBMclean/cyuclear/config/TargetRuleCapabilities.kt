@@ -8,7 +8,7 @@ internal object TargetRuleCapabilities {
 
     fun hasMythicRules(ruleGroups: List<Pair<List<String>, Settings.MatchMode>>): Boolean {
         return ruleGroups.any { (entries, matchMode) ->
-            entries.isNotEmpty() && (matchMode != Settings.MatchMode.EXACT || entries.any(::isMythicRule))
+            entries.any { couldMatchMythic(it, matchMode) }
         }
     }
 
@@ -48,7 +48,25 @@ internal object TargetRuleCapabilities {
             value.contains("pixelmon:")
     }
 
-    private fun isMythicRule(raw: String): Boolean = raw.trim().lowercase().contains("mythic:")
+    private fun couldMatchMythic(raw: String, matchMode: Settings.MatchMode): Boolean {
+        val value = raw.trim().lowercase()
+        if (value.isEmpty()) return false
+        if (value.contains("mythic:") || value.contains("mm:")) return true
+        val explicitRegexOrWild = value.startsWith("wildcard:") || value.startsWith("glob:") || value.startsWith("通配:") ||
+            value.startsWith("regex:") || value.startsWith("regexp:") || value.startsWith("re:") || value.startsWith("正则:")
+        if (matchMode == Settings.MatchMode.EXACT && !explicitRegexOrWild) return false
+        val stripped = value.substringAfter("wildcard:").substringAfter("glob:").substringAfter("通配:")
+            .substringAfter("regex:").substringAfter("regexp:").substringAfter("re:").substringAfter("正则:")
+            .removePrefix("^")
+        val colon = stripped.indexOf(':')
+        if (colon > 0) {
+            val ns = stripped.substring(0, colon)
+            if (ns.all { it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }) {
+                return ns == "mythic" || ns == "mm"
+            }
+        }
+        return true
+    }
 
     private fun isDirectPokemonRule(value: String): Boolean {
         return value.startsWith("pokemon:") || value.startsWith("cobblemon:") || value.startsWith("pixelmon:")

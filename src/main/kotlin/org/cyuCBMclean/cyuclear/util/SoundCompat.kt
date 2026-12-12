@@ -1,6 +1,7 @@
 package org.cyuCBMclean.cyuclear.util
 
 import org.bukkit.Sound
+import org.cyuCBMclean.cyuclear.platform.MenuVisualBridge
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -43,10 +44,9 @@ object SoundCompat {
 
     private fun findSound(candidates: Sequence<String>): Sound? {
         for (candidate in candidates) {
-            try {
-                return Sound.valueOf(candidate)
-            } catch (_: IllegalArgumentException) {
-            }
+            MenuVisualBridge.resolveSound(candidate)?.let { return it }
+            val matched = runCatching { Sound.valueOf(candidate) }.getOrNull()
+            if (matched != null) return matched
         }
         return null
     }

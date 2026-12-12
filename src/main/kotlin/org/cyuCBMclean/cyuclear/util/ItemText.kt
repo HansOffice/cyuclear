@@ -220,9 +220,10 @@ object ItemText {
         )
     }
 
-    fun cacheKey(name: String?, lore: List<String>): String {
-        if (name.isNullOrEmpty() && lore.isEmpty()) return ""
-        val builder = StringBuilder((name?.length ?: 0) + lore.sumOf { it.length + 1 } + 4)
+    fun cacheKey(name: String?, lore: List<String>, hasCustomName: Boolean = name != null): String {
+        if (!hasCustomName && name.isNullOrEmpty() && lore.isEmpty()) return "0"
+        val builder = StringBuilder((name?.length ?: 0) + lore.sumOf { it.length + 1 } + 6)
+        builder.append(if (hasCustomName) '1' else '0')
         if (!name.isNullOrEmpty()) {
             builder.append(name)
         }

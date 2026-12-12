@@ -131,7 +131,16 @@ object EntityDetailRules {
                 logger("Cyuclear 跳过了没有匹配条件的实体深度规则 $path")
                 continue
             }
-            val pokemonIdRule = idEntries.any { it.trim().removePrefix("通配:").removePrefix("正则:").startsWith("pokemon:", true) }
+            val pokemonIdRule = idEntries.any { raw ->
+                val cleaned = raw.trim().lowercase(Locale.ROOT).let { value ->
+                    val sep = value.indexOfFirst { it == ':' || it == '：' }
+                    if (sep > 0 && value.substring(0, sep).trim() in setOf(
+                            "exact", "精准", "精确", "wildcard", "glob", "通配", "regex", "regexp", "re", "正则"
+                        )
+                    ) value.substring(sep + 1).trim() else value
+                }
+                cleaned.startsWith("pokemon:") || cleaned.startsWith("cobblemon:") || cleaned.startsWith("pixelmon:")
+            }
             val pokemonStateRule = states?.playerOwnedPokemon != null
             val idMatchMode = parseMatchMode(ruleSection.getConfigurationSection("ids")?.getString("match-mode"))
             val usesMythic = TargetRuleCapabilities.hasMythicRules(listOf(idEntries to idMatchMode))

@@ -1,0 +1,151 @@
+# CyuClear Admin Menu (see menus/main.yml for syntax)
+
+title: "<gradient:#58C7FF:#7DE2B8><bold>CyuClear</bold></gradient> <dark_gray>|</dark_gray> <gray>Admin Menu</gray>"
+layout:
+  - "#########"
+  - "#*R*H*T*#"
+  - "#*P*A*K*#"
+  - "#*S*D*C*#"
+  - "####X####"
+items:
+  "#":
+    material: LIGHT_BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: " "
+  "R":
+    material: BOOK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lCleanup Rules"
+    lore:
+      - "&#8A96A8Manage item, entity and realtime lists"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to configure"
+      - ""
+      - "&#5B6472Edit keep and clean lists in-game"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "H":
+    material: CHEST
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lCleanup Runs"
+    lore:
+      - "&#8A96A8View cleanup history and recovery items"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to view runs"
+      - ""
+      - "&#5B6472Recover accidentally cleared items"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "T":
+    material: COMPASS
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lHotspot Chunks"
+    lore:
+      - "&#8A96A8View overloaded chunks and limits"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to view hotspots"
+      - ""
+      - "&#5B6472Teleport safely or clean single chunk"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "P":
+    material: SPYGLASS
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#34D399&lPreview Cleanup"
+    lore:
+      - "&#8A96A8Simulate cleanup without removing anything"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to start preview"
+      - ""
+      - "&#5B6472Summary will be sent to chat"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "A":
+    material: TNT
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#FBBF24&lClean Now"
+    lore:
+      - "&#8A96A8Run full cleanup for enabled targets"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to start cleanup"
+      - ""
+      - "&#5B6472Runs smoothly in chunk batches"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "K":
+    material: REDSTONE_BLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&lStop Cleanup"
+    lore:
+      - "&#8A96A8Stop the currently running cleanup task"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to stop"
+      - ""
+      - "&#5B6472Only affects active cleanup run"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "S":
+    material: CLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lRuntime Status"
+    lore:
+      - "&#8A96A8View cleanup stats and integrations"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to view status"
+      - ""
+      - "&#5B6472Details will be sent to chat"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "D":
+    material: MAP
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lConfig Check"
+    lore:
+      - "&#8A96A8Verify config, rules and menu files"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to run check"
+      - ""
+      - "&#5B6472Findings will be sent to chat"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "C":
+    material: WRITABLE_BOOK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lConfig Backup"
+    lore:
+      - "&#8A96A8Save a backup copy of all config files"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› Left-Click to create backup"
+      - ""
+      - "&#5B6472Saved inside plugin data folder"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "X":
+    material: RED_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&lClose"
+    lore:
+      - "&#8A96A8Close current menu"
+    actions:
+      - "[sound] BLOCK_CHEST_CLOSE"
+      - "[close]"

@@ -1,0 +1,151 @@
+# CyuClear 管理菜单（写法见 menus/main.yml）
+
+title: "<gradient:#58C7FF:#7DE2B8><bold>CyuClear</bold></gradient> <dark_gray>|</dark_gray> <gray>管理菜单</gray>"
+layout:
+  - "#########"
+  - "#*R*H*T*#"
+  - "#*P*A*K*#"
+  - "#*S*D*C*#"
+  - "####X####"
+items:
+  "#":
+    material: LIGHT_BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: " "
+  "R":
+    material: BOOK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l清理规则"
+    lore:
+      - "&#8A96A8管理掉落物、实体与实时拦截名单"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键进入设置"
+      - ""
+      - "&#5B6472支持在菜单内增删黑白名单"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "H":
+    material: CHEST
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l清理记录"
+    lore:
+      - "&#8A96A8查看已完成清理批次与误清恢复物品"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键查看清理记录"
+      - ""
+      - "&#5B6472支持按批次取回误清掉落物"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "T":
+    material: COMPASS
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l热点区块"
+    lore:
+      - "&#8A96A8查看区块实体限流与高负载位置"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键查看热点列表"
+      - ""
+      - "&#5B6472支持安全传送或单独清理该区块"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "P":
+    material: SPYGLASS
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#34D399&l清理预演"
+    lore:
+      - "&#8A96A8模拟计算清理目标，不删除实体或掉落物"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键开始预演"
+      - ""
+      - "&#5B6472结果将发送到聊天栏"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "A":
+    material: TNT
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#FBBF24&l立即清理"
+    lore:
+      - "&#8A96A8立即全服清理已启用的掉落物与实体"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键发起清理"
+      - ""
+      - "&#5B6472按当前规则平滑分批执行"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "K":
+    material: REDSTONE_BLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&l停止清理"
+    lore:
+      - "&#8A96A8立即停止当前正在执行的清理任务"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键停止当前清理"
+      - ""
+      - "&#5B6472仅影响正在运行中的批次"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "S":
+    material: CLOCK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l运行状态"
+    lore:
+      - "&#8A96A8查看清理参数、区块统计与联动状态"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键查看状态详情"
+      - ""
+      - "&#5B6472状态摘要将发送到聊天栏"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "D":
+    material: MAP
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l配置检查"
+    lore:
+      - "&#8A96A8检查全套配置文件、规则与菜单完整性"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键运行配置检查"
+      - ""
+      - "&#5B6472异常项将发送到聊天栏"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "C":
+    material: WRITABLE_BOOK
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l配置备份"
+    lore:
+      - "&#8A96A8将当前全套配置打包备份一份"
+      - ""
+      - "&#3A4352┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈"
+      - "&#34D399› 左键创建配置备份"
+      - ""
+      - "&#5B6472保存在插件数据目录中"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "X":
+    material: RED_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&l关闭"
+    lore:
+      - "&#8A96A8关闭当前菜单"
+    actions:
+      - "[sound] BLOCK_CHEST_CLOSE"
+      - "[close]"

@@ -96,6 +96,7 @@ object TeleportService : Listener {
                 else -> minOf(120.0, (world.maxHeight - 2).toDouble())
             }
             val initialLoc = Location(world, x, initialY, targetZ, player.location.yaw, player.location.pitch)
+            applyProtection(player)
             val future = asyncMethod.invoke(player, initialLoc) as? CompletableFuture<*>
             if (future != null) {
                 future.thenAccept { success ->
@@ -106,25 +107,40 @@ object TeleportService : Listener {
                         }
                         if (success == true) {
                             val safeLoc = findSafeLocation(player.world, x, y, targetZ, player.location.yaw, player.location.pitch)
-                            if (safeLoc.blockY != player.location.blockY || safeLoc.blockX != player.location.blockX || safeLoc.blockZ != player.location.blockZ) {
-                                player.teleport(safeLoc)
+                            val finish: (Boolean) -> Unit = { ok ->
+                                if (ok && player.isOnline) {
+                                    applyProtection(player)
+                                    player.sendMessage(
+                                        Language.get(
+                                            "teleport-success",
+                                            "world" to player.world.name,
+                                            "x" to safeLoc.blockX.toString(),
+                                            "y" to safeLoc.blockY.toString(),
+                                            "z" to safeLoc.blockZ.toString()
+                                        )
+                                    )
+                                } else if (!ok && player.isOnline) {
+                                    player.sendMessage(Language.get("teleport-failed", "reason" to "目标区域拒绝传送"))
+                                }
+                                onComplete?.invoke(ok)
                             }
-                            applyProtection(player)
-                            player.sendMessage(
-                                Language.get(
-                                    "teleport-success",
-                                    "world" to player.world.name,
-                                    "x" to safeLoc.blockX.toString(),
-                                    "y" to safeLoc.blockY.toString(),
-                                    "z" to safeLoc.blockZ.toString()
-                                )
-                            )
-                            onComplete?.invoke(true)
+                            if (safeLoc.blockY != player.location.blockY || safeLoc.blockX != player.location.blockX || safeLoc.blockZ != player.location.blockZ) {
+                                val second = asyncMethod.invoke(player, safeLoc) as? CompletableFuture<*>
+                                if (second != null) {
+                                    second.thenAccept { secondOk ->
+                                        CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
+                                            finish(secondOk == true && player.isOnline && player.isValid)
+                                        }, Runnable { onComplete?.invoke(false) })
+                                    }
+                                    return@Runnable
+                                }
+                            }
+                            finish(true)
                         } else {
                             player.sendMessage(Language.get("teleport-failed", "reason" to "目标区域拒绝传送"))
                             onComplete?.invoke(false)
                         }
-                    })
+                    }, Runnable { onComplete?.invoke(false) })
                 }
                 return
             }
@@ -221,8 +237,8 @@ object TeleportService : Listener {
         yaw: Float = 0f,
         pitch: Float = 0f
     ): Location {
-        val blockX = targetX.toInt()
-        val blockZ = (targetZ ?: 0.0).toInt()
+        val blockX = kotlin.math.floor(targetX).toInt()
+        val blockZ = kotlin.math.floor(targetZ ?: 0.0).toInt()
 
         val minHeight: Int = if (minHeightMethod != null) {
             (minHeightMethod.invoke(world) as? Number)?.toInt() ?: 0
@@ -241,7 +257,7 @@ object TeleportService : Listener {
                 chosenY = (highest + 1).toDouble().coerceIn(minHeight.toDouble() + 1, maxHeight.toDouble() - 2)
             }
         } else {
-            val initY = targetY.toInt().coerceIn(minHeight + 1, maxHeight - 3)
+            val initY = kotlin.math.floor(targetY).toInt().coerceIn(minHeight + 1, maxHeight - 3)
             val adjusted = findAdjustedSafeY(world, blockX, initY, blockZ, minHeight, maxHeight)
             chosenY = adjusted.toDouble()
         }
@@ -259,8 +275,14 @@ object TeleportService : Listener {
                 return y.toDouble()
             }
         }
-        val fallback = world.getHighestBlockYAt(x, z)
-        return (fallback + 1).toDouble()
+        for (y in startY downTo (minHeight + 5)) {
+            val feet = world.getBlockAt(x, y, z)
+            val head = world.getBlockAt(x, y + 1, z)
+            if (isPassable(feet) && isPassable(head)) {
+                return y.toDouble()
+            }
+        }
+        return minOf(70, maxHeight - 10).coerceAtLeast(minHeight + 5).toDouble()
     }
 
     private fun findAdjustedSafeY(world: World, x: Int, startY: Int, z: Int, minHeight: Int, maxHeight: Int): Int {

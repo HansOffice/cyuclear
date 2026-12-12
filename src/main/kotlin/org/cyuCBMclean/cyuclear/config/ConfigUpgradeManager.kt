@@ -14,8 +14,8 @@ import java.util.UUID
 
 object ConfigUpgradeManager {
 
-    const val CURRENT_CONFIG_VERSION = 147
-    const val CURRENT_CONFIG_LAYOUT = 7
+    const val CURRENT_CONFIG_VERSION = 151
+    const val CURRENT_CONFIG_LAYOUT = 8
 
     private val managedFiles = listOf(
         "config.yml",
@@ -26,16 +26,16 @@ object ConfigUpgradeManager {
         "sounds.yml",
         "lang/zh_cn.yml",
         "lang/en_us.yml",
-        "menu/main.yml",
-        "menu/target.yml",
-        "menu/list.yml",
-        "menu/bin.yml",
-        "menu/deposit-buffer.yml",
-        "menu/admin.yml",
-        "menu/runs.yml",
-        "menu/recovery.yml",
-        "menu/hotspots.yml",
-        "menu/hotspot-detail.yml"
+        "menus/main.yml",
+        "menus/target.yml",
+        "menus/list.yml",
+        "menus/bin.yml",
+        "menus/deposit-buffer.yml",
+        "menus/admin.yml",
+        "menus/runs.yml",
+        "menus/recovery.yml",
+        "menus/hotspots.yml",
+        "menus/hotspot-detail.yml"
     )
 
     private val rootFiles = mapOf(
@@ -110,6 +110,7 @@ object ConfigUpgradeManager {
         "rules.yml:limits.chunk.entities.specific",
         "rules.yml:limits.realtime.keep-list.list",
         "rules.yml:limits.realtime.clean-list.list",
+        "rules.yml:hooks.mods.protected-entities",
         "void-bin.yml:void-bin.entry-rules.cleanup-recovery.allow-list.list",
         "void-bin.yml:void-bin.entry-rules.cleanup-recovery.deny-list.list",
         "void-bin.yml:void-bin.entry-rules.cleanup-recovery.name-rules.allow-list.list",
@@ -169,10 +170,11 @@ object ConfigUpgradeManager {
             backupFolder = createBackupFolder(dataFolder)
             backupFiles(dataFolder, backupFolder)
             val unmapped = plan.sourcePaths.filterKeys { it !in plan.consumed && it.substringAfter(':') !in ignoredPaths }
-            writeUpgradeReport(backupFolder, version, plan.values.size, unmapped)
+            val targetVersion = plugin.description.version
+            writeUpgradeReport(backupFolder, targetVersion, version, plan.values.size, unmapped)
             commitStage(stageFolder, dataFolder)
 
-            plugin.logger.info("配置已迁移到 1.4.7，保留 ${plan.values.size} 项自定义值")
+            plugin.logger.info("配置已迁移到 $targetVersion，保留 ${plan.values.size} 项自定义值")
             plugin.logger.info("已整理配置结构，并补齐清理批次、恢复与热点菜单")
             plugin.logger.info("原配置备份：backup/${backupFolder.name}")
             if (unmapped.isNotEmpty()) {
@@ -188,12 +190,40 @@ object ConfigUpgradeManager {
         }
     }
 
-    private fun createTemplates(stageFolder: File): Map<String, YamlConfiguration> {
+    fun rewriteLocalizedFiles(targetLang: String, configLanguageValue: String = targetLang): UpgradeResult {
         val plugin = Cyuclear.instance
+        val dataFolder = plugin.dataFolder
+        val normalizedLang = LocaleResources.normalize(targetLang)
+        val stageFolder = File(dataFolder, ".lang-rewrite-${UUID.randomUUID()}")
+        var backupFolder: File? = null
+        val originalFiles = managedFiles.filter { File(dataFolder, it).exists() }.toSet()
+        return try {
+            check(stageFolder.mkdirs()) { "无法创建配置语言切换临时目录" }
+            val templates = createTemplates(stageFolder, normalizedLang)
+            val sources = loadSources(dataFolder).filter { !it.fileName.startsWith("menus/") && !it.fileName.startsWith("lang/") }
+            val plan = buildPlan(sources, templates, false)
+            plan.values["config.yml:language"] = DestinationValue("config.yml", "language", configLanguageValue)
+            applyPlan(stageFolder, plan)
+            validateStage(stageFolder)
+
+            backupFolder = createBackupFolder(dataFolder)
+            backupFiles(dataFolder, backupFolder)
+            commitStage(stageFolder, dataFolder, managedFiles.filter { !it.startsWith("lang/") })
+            UpgradeResult(true, backupFolder, migratedValues = plan.values.size)
+        } catch (error: Throwable) {
+            if (backupFolder != null) restoreBackup(dataFolder, backupFolder, originalFiles)
+            plugin.logger.severe("切换配置注释语言失败，已保留原配置：${error.message}")
+            UpgradeResult(upgraded = false, backupFolder = backupFolder, failed = true)
+        } finally {
+            stageFolder.deleteRecursively()
+        }
+    }
+
+    private fun createTemplates(stageFolder: File, lang: String = LocaleResources.activeLanguage()): Map<String, YamlConfiguration> {
         return managedFiles.associateWith { fileName ->
             val file = File(stageFolder, fileName)
             file.parentFile?.mkdirs()
-            val resource = plugin.getResource(fileName) ?: error("插件 jar 中缺少 $fileName")
+            val resource = LocaleResources.openLocalizedResource(fileName, lang) ?: error("插件 jar 中缺少 $fileName")
             resource.use { input -> file.outputStream().use(input::copyTo) }
             loadYaml(file)
         }
@@ -230,17 +260,26 @@ object ConfigUpgradeManager {
             }
         }
 
-        for (source in sources) {
-            if (source.fileName != "rules.yml") continue
-            val section = source.config.getConfigurationSection("rules") ?: continue
-            val copied = LinkedHashMap<String, Any>()
-            for ((path, value) in section.getValues(true)) {
-                if (value is ConfigurationSection) continue
-                copied[path] = value
-                consumed += "rules.yml:rules.$path"
-            }
-            if (copied.isNotEmpty()) {
-                values["rules.yml:rules"] = DestinationValue("rules.yml", "rules", copied)
+        val dynamicSubtrees = listOf(
+            "rules.yml" to "rules",
+            "rules.yml" to "targets.entities.detail-rules",
+            "rules.yml" to "limits.chunk.items.specific",
+            "rules.yml" to "limits.chunk.entities.specific",
+            "areas.yml" to "areas.rules"
+        )
+        for ((targetFile, sectionPath) in dynamicSubtrees) {
+            for (source in sources) {
+                if (source.fileName != targetFile) continue
+                val section = source.config.getConfigurationSection(sectionPath) ?: continue
+                val copied = LinkedHashMap<String, Any>()
+                for ((path, value) in section.getValues(true)) {
+                    if (value is ConfigurationSection) continue
+                    copied[path] = value
+                    consumed += "$targetFile:$sectionPath.$path"
+                }
+                if (copied.isNotEmpty()) {
+                    values["$targetFile:$sectionPath"] = DestinationValue(targetFile, sectionPath, copied)
+                }
             }
         }
 
@@ -383,13 +422,14 @@ object ConfigUpgradeManager {
 
     private fun writeUpgradeReport(
         backupFolder: File,
+        targetVersion: String,
         oldVersion: Int,
         migratedCount: Int,
         unmapped: Map<String, Any>
     ) {
         File(backupFolder, "upgrade-note.txt").writeText(
             buildString {
-                appendLine("CyuClear 配置已迁移到 1.4.5")
+                appendLine("CyuClear 配置已迁移到 $targetVersion")
                 appendLine("旧配置文件保存在当前文件夹")
                 appendLine("保留自定义配置: $migratedCount 项")
                 appendLine("未识别配置: ${unmapped.size} 项")
@@ -408,8 +448,8 @@ object ConfigUpgradeManager {
         }
     }
 
-    private fun commitStage(stageFolder: File, dataFolder: File) {
-        managedFiles.forEach { fileName ->
+    private fun commitStage(stageFolder: File, dataFolder: File, files: List<String> = managedFiles) {
+        files.forEach { fileName ->
             val target = File(dataFolder, fileName)
             target.parentFile?.mkdirs()
             atomicMove(File(stageFolder, fileName), target)
@@ -436,9 +476,10 @@ object ConfigUpgradeManager {
         val backupRoot = File(dataFolder, "backup")
         check(backupRoot.exists() || backupRoot.mkdirs()) { "无法创建配置备份目录" }
         val timestamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.ROOT).format(Date())
-        var folder = File(backupRoot, "1.4.5-$timestamp")
+        val versionTag = runCatching { Cyuclear.instance.description.version }.getOrDefault("1.5.1")
+        var folder = File(backupRoot, "$versionTag-$timestamp")
         var index = 2
-        while (folder.exists()) folder = File(backupRoot, "1.4.5-$timestamp-${index++}")
+        while (folder.exists()) folder = File(backupRoot, "$versionTag-$timestamp-${index++}")
         check(folder.mkdirs()) { "无法创建备份目录 ${folder.path}" }
         return folder
     }
@@ -463,20 +504,21 @@ object ConfigUpgradeManager {
             }
             val indent = indentation(lines[index])
             val encoded = encode(value)
-            if (encoded.size == 1) {
-                val separator = lines[index].indexOf(':')
-                val comment = inlineComment(lines[index].substring(separator + 1))
-                lines[index] = lines[index].substring(0, separator + 1) + " " + encoded[0] + comment
-                return true
-            }
-
-            val separator = lines[index].indexOf(':')
-            lines[index] = lines[index].substring(0, separator + 1)
             val nextKey = nextSibling(index, indent)
             var contentEnd = nextKey
             while (contentEnd > index + 1 && lines[contentEnd - 1].trim().let { it.isEmpty() || it.startsWith("#") }) {
                 contentEnd--
             }
+            if (encoded.size == 1) {
+                val separator = lines[index].indexOf(':')
+                val comment = inlineComment(lines[index].substring(separator + 1))
+                lines[index] = lines[index].substring(0, separator + 1) + " " + encoded[0] + comment
+                repeat(contentEnd - index - 1) { lines.removeAt(index + 1) }
+                return true
+            }
+
+            val separator = lines[index].indexOf(':')
+            lines[index] = lines[index].substring(0, separator + 1)
             repeat(contentEnd - index - 1) { lines.removeAt(index + 1) }
             lines.addAll(index + 1, encoded.drop(1).map { " ".repeat(indent) + it })
             return true
@@ -557,8 +599,8 @@ object ConfigUpgradeManager {
         }
 
         private fun inlineComment(valueText: String): String {
-            val commentIndex = valueText.indexOf(" #")
-            return if (commentIndex >= 0) valueText.substring(commentIndex) else ""
+            val comment = ConfigTextEditor.inlineComment(valueText) ?: return ""
+            return " $comment"
         }
 
         private fun indentation(line: String): Int = line.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }

@@ -1,0 +1,162 @@
+# CyuClear void bin and personal deposit buffer configuration
+# Players can run /cc bin to reclaim recently cleared drops
+# Personal deposit buffer stages items for confirmation before committing to the shared bin
+
+void-bin:
+  # Enable the void bin system
+  enabled: true
+  # Keep the bin permanently open even between cleanups (when false, opens for expire-seconds after cleanup)
+  always-open: false
+  # Merge identical items into stacked slots showing total counts
+  stacked-mode: false
+  # Duration the bin stays open after cleanup (seconds) before clearing unclaimed items
+  expire-seconds: 60
+  # Countdown warning timestamps before the bin closes (seconds)
+  warning-times: [30, 10, 3]
+  # Countdown notification channels
+  warning-output:
+    # Chat broadcast
+    chat: false
+    # ActionBar notification
+    actionbar: true
+    # BossBar notification
+    bossbar: false
+    # BossBar color: PINK / BLUE / RED / GREEN / YELLOW / PURPLE / WHITE
+    bossbar-color: RED
+    # BossBar style: SOLID / SEGMENTED_6 / SEGMENTED_10 / SEGMENTED_12 / SEGMENTED_20
+    bossbar-style: SOLID
+  deposit-feedback:
+    # Send chat feedback when players stage or deposit items
+    enabled: true
+  # Personal deposit confirmation buffer
+  deposit-buffer:
+    # Enable confirmation buffer (items are staged first and committed only on confirm to prevent misclicks)
+    enabled: true
+  # Void bin entry filter rules
+  entry-rules:
+    # Rules for items recovered from scheduled cleanups
+    cleanup-recovery:
+      # Default action: allow (enter void bin) / deny (destroy directly)
+      default: "allow"
+      allow-list:
+        # Default match mode: exact / wildcard / regex
+        match-mode: "exact"
+        list:
+          # - "minecraft:diamond"
+          # - "ia:namespace:item"
+          # - "wildcard:ce:namespace:*"
+      deny-list:
+        # Default match mode: exact / wildcard / regex
+        match-mode: "exact"
+        list:
+          # Destroy low-value junk directly to keep the bin clean
+          # - "minecraft:rotten_flesh"
+          # - "wildcard:minecraft:*_seeds"
+      # Display name filter
+      name-rules:
+        enabled: false
+        # Color code handling: strip / keep
+        color-mode: strip
+        allow-list:
+          match-mode: "exact"
+          list:
+            # - "Event Souvenir"
+            # - "wildcard:*Reward*"
+        deny-list:
+          match-mode: "exact"
+          list:
+            # - "Temporary Item"
+            # - "regex:^TestItem\\d+$"
+      # Lore filter
+      lore-rules:
+        enabled: false
+        # Color code handling: strip / keep
+        color-mode: strip
+        # Line match mode: any (any line matches) / all (every line must match)
+        line-mode: any
+        allow-list:
+          match-mode: "exact"
+          list:
+            # - "Soulbound"
+            # - "wildcard:*Untradeable*"
+        deny-list:
+          match-mode: "exact"
+          list:
+            # - "Single Use"
+            # - "wildcard:*TestOnly*"
+
+    # Rules for items manually deposited by players
+    player-deposit:
+      # Allow players to manually deposit unwanted items into the bin
+      enabled: true
+      # Permission node required for manual deposit
+      permission: "cyuclear.bin.deposit"
+      # Maximum unique item types allowed in the bin (0 for unlimited)
+      max-unique-items: 2048
+      # Block items listed in the global cleanup keep-list (prevents accidental loss of protected items)
+      protect-cleanup-kept-items: false
+      # Block containers that hold items inside (such as filled shulker boxes)
+      deny-non-empty-containers: false
+      # Default action: allow / deny
+      default: "allow"
+      allow-list:
+        # Default match mode: exact / wildcard / regex
+        match-mode: "exact"
+        list:
+          # - "minecraft:cobblestone"
+          # - "wildcard:ia:trash:*"
+      deny-list:
+        match-mode: "exact"
+        list:
+          # - "minecraft:nether_star"
+          # - "wildcard:ce:quest:*"
+      # Display name filter
+      name-rules:
+        enabled: false
+        color-mode: strip
+        allow-list:
+          match-mode: "exact"
+          list:
+            # - "Recyclable"
+            # - "wildcard:*Voucher*"
+        deny-list:
+          match-mode: "exact"
+          list:
+            # - "Important Item"
+            # - "regex:^QuestItem\\d+$"
+      # Lore filter
+      lore-rules:
+        enabled: false
+        color-mode: strip
+        line-mode: any
+        allow-list:
+          match-mode: "exact"
+          list:
+            # - "Recyclable"
+            # - "wildcard:*Common*"
+        deny-list:
+          match-mode: "exact"
+          list:
+            # - "Do Not Drop"
+            # - "wildcard:*Soulbound*"
+
+  # Clickable shortcut appended to cleanup completion broadcast
+  open-click:
+    # Append a clickable text link to open the void bin after cleanup finishes
+    enabled: true
+    # Command executed when a player clicks the link
+    command: "/cc bin"
+
+  # Claim cooldown to prevent rapid spamming
+  claim-cooldown:
+    # Enable claim cooldown between consecutive item claims
+    enabled: false
+    # Wait duration after each successful claim (seconds)
+    seconds: 10
+    # Permission node to bypass claim cooldown
+    bypass-permission: "cyuclear.admin"
+
+  # Player claim audit logging
+  claim-audit:
+    # Record void bin claim logs for /cc history inspection
+    enabled: true

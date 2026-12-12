@@ -47,7 +47,8 @@ object HotspotMenu : Listener {
         val page: Int = 0,
         val entry: EntryKey? = null,
         val confirmAction: ConfirmAction? = null,
-        val confirmUntil: Long = 0L
+        val confirmUntil: Long = 0L,
+        val totalPages: Int = 1
     ) : InventoryHolder {
         lateinit var menuInventory: Inventory
         val entries = HashMap<Int, EntryKey>()
@@ -58,8 +59,8 @@ object HotspotMenu : Listener {
     private lateinit var detailTemplate: ConfiguredMenu
 
     fun load() {
-        listTemplate = ConfiguredMenu.load("menu/hotspots.yml")
-        detailTemplate = ConfiguredMenu.load("menu/hotspot-detail.yml")
+        listTemplate = ConfiguredMenu.load("menus/hotspots.yml")
+        detailTemplate = ConfiguredMenu.load("menus/hotspot-detail.yml")
     }
 
     fun openList(player: Player, requestedPage: Int) {
@@ -70,10 +71,10 @@ object HotspotMenu : Listener {
         val title = listTemplate.title
             .replace("{page}", (page + 1).toString())
             .replace("{total}", totalPages.toString())
-        val holder = Holder(Screen.LIST, page = page)
+        val holder = Holder(Screen.LIST, page = page, totalPages = totalPages)
         val inventory = Bukkit.createInventory(holder, listTemplate.size, title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, listTemplate, player)
+        listTemplate.drawInto(inventory, player, page > 0, page < totalPages - 1, page + 1, totalPages)
         hotspots.forEachIndexed { index, hotspot ->
             val slot = contentSlots.getOrNull(index) ?: return@forEachIndexed
             inventory.setItem(slot, listItem(hotspot))
@@ -106,7 +107,7 @@ object HotspotMenu : Listener {
             .replace("{z}", chunkZ.toString())
         val inventory = Bukkit.createInventory(holder, detailTemplate.size, title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, detailTemplate, player)
+        detailTemplate.drawInto(inventory, player)
         detailTemplate.slots('I').forEach { inventory.setItem(it, detailItem(hotspot)) }
         drawDetailButtons(inventory, hotspot, if (System.currentTimeMillis() <= confirmUntil) confirmAction else null)
         player.openInventory(inventory)
@@ -128,6 +129,7 @@ object HotspotMenu : Listener {
         event.isCancelled = true
         if (event.clickedInventory != event.view.topInventory) return
         val player = event.whoClicked as? Player ?: return
+        if (!MenuClickGuard.allow(player.uniqueId)) return
         if (!player.hasPermission("cyuclear.admin")) {
             player.closeInventory()
             player.sendMessage(Language.get("no-permission"))
@@ -157,8 +159,8 @@ object HotspotMenu : Listener {
                 slot,
                 MenuActionBindings(
                     refresh = { target -> openList(target, holder.page) },
-                    openPreviousPage = { target -> openList(target, holder.page - 1) },
-                    openNextPage = { target -> openList(target, holder.page + 1) },
+                    openPreviousPage = if (holder.page > 0) ({ target -> openList(target, holder.page - 1) }) else null,
+                    openNextPage = if (holder.page < holder.totalPages - 1) ({ target -> openList(target, holder.page + 1) }) else null,
                     defaultClick = { target -> clickListDefault(target, holder.page, slot) }
                 )
             )
@@ -168,7 +170,8 @@ object HotspotMenu : Listener {
 
     private fun clickListDefault(player: Player, page: Int, slot: Int) {
         when {
-            slot in listTemplate.slots('P') -> openList(player, page - 1)
+            slot in listTemplate.slots('L') -> openList(player, page - 1)
+            slot in listTemplate.slots('P') -> openList(player, page)
             slot in listTemplate.slots('N') -> openList(player, page + 1)
             slot in listTemplate.slots('B') -> AdminMenu.open(player)
             slot in listTemplate.slots('X') -> player.closeInventory()
@@ -293,9 +296,10 @@ object HotspotMenu : Listener {
             itemMeta = itemMeta?.also { meta ->
                 meta.setDisplayName(ColorUtils.color("&#38BDF8${hotspot.world} &#D7DEE8${hotspot.chunkX}, ${hotspot.chunkZ}"))
                 meta.lore = if (isEn) {
-                    listOf(
+                    listOfNotNull(
                         "&#8A96A8Status &#D7DEE8${hotspot.state.display}",
                         "&#8A96A8Recent Count &#8A96A8Items &#D7DEE8${hotspot.itemCount} &#5B6472| &#8A96A8Entities &#D7DEE8${hotspot.entityCount}",
+                        if (hotspot.hasBreakdown) "&#8A96A8Breakdown &#D7DEE8${hotspot.breakdownText()}" else null,
                         "&#8A96A8Trigger Rate &#8A96A8Items &#D7DEE8${hotspot.itemTriggerRate}/s &#5B6472| &#8A96A8Entities &#D7DEE8${hotspot.entityTriggerRate}/s",
                         "&#8A96A8Trigger Count &#D7DEE8${hotspot.triggerCount}",
                         "&#8A96A8Last Seen &#D7DEE8${formatTime(hotspot.lastSeenAt)}",
@@ -304,9 +308,10 @@ object HotspotMenu : Listener {
                         "&#D7DEE8› &#8A96A8Left-Click to inspect"
                     )
                 } else {
-                    listOf(
+                    listOfNotNull(
                         "&#8A96A8状态 &#D7DEE8${hotspot.state.display}",
                         "&#8A96A8最近数量 &#8A96A8掉落物 &#D7DEE8${hotspot.itemCount} &#5B6472| &#8A96A8实体 &#D7DEE8${hotspot.entityCount}",
+                        if (hotspot.hasBreakdown) "&#8A96A8分类拆账 &#D7DEE8${hotspot.breakdownText()}" else null,
                         "&#8A96A8近期触发 &#8A96A8掉落物 &#D7DEE8${hotspot.itemTriggerRate}/秒 &#5B6472| &#8A96A8实体 &#D7DEE8${hotspot.entityTriggerRate}/秒",
                         "&#8A96A8触发次数 &#D7DEE8${hotspot.triggerCount}",
                         "&#8A96A8最近活动 &#D7DEE8${formatTime(hotspot.lastSeenAt)}",
@@ -334,6 +339,7 @@ object HotspotMenu : Listener {
                     listOf(
                         "&#8A96A8Status &#D7DEE8${hotspot.state.display}",
                         "&#8A96A8Recent Count &#8A96A8Items &#D7DEE8${hotspot.itemCount} &#5B6472| &#8A96A8Entities &#D7DEE8${hotspot.entityCount}",
+                        if (hotspot.hasBreakdown) "&#8A96A8Breakdown &#D7DEE8${hotspot.breakdownText()}" else "",
                         "&#8A96A8Trigger Rate &#8A96A8Items &#D7DEE8${hotspot.itemTriggerRate}/s &#5B6472| &#8A96A8Entities &#D7DEE8${hotspot.entityTriggerRate}/s",
                         if (hotspot.itemSubject.isNotEmpty()) "&#8A96A8Item Subject &#D7DEE8${hotspot.itemSubject}" else "",
                         if (hotspot.entitySubject.isNotEmpty()) "&#8A96A8Entity Subject &#D7DEE8${hotspot.entitySubject}" else "",
@@ -347,6 +353,7 @@ object HotspotMenu : Listener {
                     listOf(
                         "&#8A96A8状态 &#D7DEE8${hotspot.state.display}",
                         "&#8A96A8最近数量 &#8A96A8掉落物 &#D7DEE8${hotspot.itemCount} &#5B6472| &#8A96A8实体 &#D7DEE8${hotspot.entityCount}",
+                        if (hotspot.hasBreakdown) "&#8A96A8分类拆账 &#D7DEE8${hotspot.breakdownText()}" else "",
                         "&#8A96A8近期触发 &#8A96A8掉落物 &#D7DEE8${hotspot.itemTriggerRate}/秒 &#5B6472| &#8A96A8实体 &#D7DEE8${hotspot.entityTriggerRate}/秒",
                         if (hotspot.itemSubject.isNotEmpty()) "&#8A96A8掉落物触发对象 &#D7DEE8${hotspot.itemSubject}" else "",
                         if (hotspot.entitySubject.isNotEmpty()) "&#8A96A8实体触发对象 &#D7DEE8${hotspot.entitySubject}" else "",
@@ -361,21 +368,8 @@ object HotspotMenu : Listener {
         }
     }
 
-    private fun drawTemplate(inventory: Inventory, template: ConfiguredMenu, player: Player) {
-        for ((row, line) in template.layout.withIndex()) {
-            for (column in 0 until minOf(9, line.length)) {
-                val symbol = line[column]
-                if (symbol == '*' || symbol == ' ') continue
-                val item = template.item(symbol, player) ?: continue
-                inventory.setItem(row * 9 + column, item)
-            }
-        }
-    }
-
     private fun drawListButtons(inventory: Inventory, page: Int, totalPages: Int, empty: Boolean) {
         val isEn = Language.isEnglish
-        setLore(inventory, listTemplate.slots('P'), if (page > 0) listOf(if (isEn) "&#D7DEE8› &#8A96A8Left-Click for prev page" else "&#D7DEE8› &#8A96A8左键上一页") else listOf(if (isEn) "&#5B6472First page" else "&#5B6472已经是第一页"))
-        setLore(inventory, listTemplate.slots('N'), if (page < totalPages - 1) listOf(if (isEn) "&#D7DEE8› &#8A96A8Left-Click for next page" else "&#D7DEE8› &#8A96A8左键下一页") else listOf(if (isEn) "&#5B6472Last page" else "&#5B6472已经是最后一页"))
         if (empty) setEmpty(inventory, listTemplate.slots('*').firstOrNull(), if (isEn) "No hotspot chunks tracked" else "当前没有热点区块")
     }
 

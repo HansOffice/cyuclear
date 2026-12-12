@@ -72,6 +72,9 @@ object Settings {
         private set
     var language: String = "zh_CN"
         private set
+    @Volatile
+    var updateCheck: Boolean = true
+        private set
     var intervalSeconds: Int = 600
         private set
     var warningTimes: List<Int> = emptyList()
@@ -199,8 +202,6 @@ object Settings {
     var chunkEntitySpawnWindowMillis: Long = 1000L
         private set
     var entitySpecificThresholds: Map<String, Int> = emptyMap()
-        private set
-    var hasMythicEntitySpecificThresholds: Boolean = false
         private set
     var overloadNoticeTarget: OverloadNoticeTarget = OverloadNoticeTarget.ADMINS
         private set
@@ -400,6 +401,82 @@ object Settings {
         private set
     var entityPokemonEnabled: Boolean = false
         private set
+    var entityPokemonActive: Boolean = false
+        private set
+    var pokemonProtectPlayerOwned: Boolean = true
+        private set
+    var pokemonProtectBattling: Boolean = true
+        private set
+    var pokemonProtectPasture: Boolean = true
+        private set
+    var pokemonProtectPokeball: Boolean = true
+        private set
+    var pokemonProtectNpc: Boolean = true
+        private set
+    var pokemonProtectShiny: Boolean = true
+        private set
+    var pokemonProtectLegendary: Boolean = true
+        private set
+    var pokemonProtectBoss: Boolean = true
+        private set
+    var pokemonExcludeFromChunkLimit: Boolean = true
+        private set
+    var pokemonExcludeFromPanicCount: Boolean = true
+        private set
+    var entityModsActive: Boolean = false
+        private set
+    var modProtectUnknownEntities: Boolean = false
+        private set
+    var modProtectedNamespaces: Set<String> = setOf("create")
+        private set
+    var modProtectedEntities: List<String> = emptyList()
+        private set
+    @Volatile
+    var modProtectedEntityMatcher: IdMatcher = IdMatcher.empty()
+        private set
+    @Volatile
+    var modProtectedEntitiesHasVanillaRule: Boolean = false
+        private set
+    var modExcludeFromChunkLimit: Boolean = false
+        private set
+    var modExcludeFromPanicCount: Boolean = false
+        private set
+    var vehicleStackEnabled: Boolean = true
+        private set
+    var vehicleStackMaxMinecarts: Int = 4
+        private set
+    var vehicleStackMaxBoats: Int = 3
+        private set
+    var vehicleStackBlockCreate: Boolean = true
+        private set
+    var vehicleStackCleanOnMove: Boolean = true
+        private set
+    var vehicleStackCleanOnScan: Boolean = true
+        private set
+    var vehicleStackProtectWithPassengers: Boolean = true
+        private set
+    var vehicleStackProtectNonEmptyContainers: Boolean = true
+        private set
+    var vehicleStackProtectNamed: Boolean = true
+        private set
+    var mobStackEnabled: Boolean = false
+        private set
+    var mobStackMaxPerBlock: Int = 12
+        private set
+    var mobStackSameTypeOnly: Boolean = true
+        private set
+    var mobStackBlockSpawn: Boolean = false
+        private set
+    var mobStackCleanOnScan: Boolean = true
+        private set
+    var xpMergeEnabled: Boolean = true
+        private set
+    var xpMergeMinOrbs: Int = 4
+        private set
+    var xpMergeOnScan: Boolean = true
+        private set
+    var xpMergeMaxOrbValue: Int = 32767
+        private set
     var entityPokemonIgnorePlayerOwned: Boolean = true
         private set
     var entityPokemonRulesPresent: Boolean = false
@@ -431,6 +508,18 @@ object Settings {
     var maxGlobalEntities: Int = 5000
         private set
     var panicCheckIntervalMillis: Long = 15_000L
+        private set
+    var panicTpsEnabled: Boolean = false
+        private set
+    var panicTpsMinTps: Double = 17.5
+        private set
+    var panicTpsMaxMspt: Double = 55.0
+        private set
+    var panicTpsSustainSeconds: Int = 15
+        private set
+    var panicTpsHotspotsOnly: Boolean = true
+        private set
+    var panicTpsCooldownSeconds: Int = 60
         private set
 
     var teleportLandingProtectionEnabled: Boolean = true
@@ -467,6 +556,7 @@ object Settings {
         configVersion = config.getInt("config-version", 0)
         enabled = config.getBoolean("enabled", false)
         language = config.getString("language", "zh_CN")?.trim().orEmpty().ifBlank { "zh_CN" }
+        updateCheck = config.getBoolean("update-check", true)
 
         clusterEnabled = config.getBoolean("cluster.enabled", false)
         clusterId = config.getString("cluster.id", "default")?.trim().orEmpty().ifBlank { "default" }
@@ -538,7 +628,6 @@ object Settings {
         )
             .coerceIn(100L, 10000L)
         entitySpecificThresholds = loadSpecificThresholds("limits.chunk.entities.specific", "limits.entity-thresholds")
-        hasMythicEntitySpecificThresholds = entitySpecificThresholds.keys.any { it.startsWith("mythic:") }
         overloadNoticeTarget = parseOverloadNoticeTarget(
             config.getString(firstExistingPath("limits.chunk.notice-target", "limits.notice-target"))
         )
@@ -769,15 +858,78 @@ object Settings {
         entityCraftEngineIdOnly = config.getBoolean("hooks.craft-engine.id-only", false)
         craftEngineExcludeFromChunkLimit = config.getBoolean("hooks.craft-engine.exclude-from-chunk-limit", true)
         craftEngineExcludeFromPanicCount = config.getBoolean("hooks.craft-engine.exclude-from-panic-count", true)
-        entityPokemonEnabled = getBoolean("hooks.pokemon.enabled", "modules.entities.pokemon.enabled", false)
-        entityPokemonRulesPresent = TargetRuleCapabilities.hasPokemonRules(entityRuleGroups) || namedRules.entityUsesPokemon
-        entityPokemonFullRulesRequired = TargetRuleCapabilities.requiresFullPokemonRules(entityRuleGroups) || namedRules.entityRequiresFullPokemon
+        org.cyuCBMclean.cyuclear.bridge.ModEnvironment.reload()
+        val pokemonModeRaw = (config.get("hooks.pokemon.enabled") ?: config.get("modules.entities.pokemon.enabled"))?.toString()?.trim()?.lowercase()
+        entityPokemonActive = when (pokemonModeRaw) {
+            null, "", "auto" -> org.cyuCBMclean.cyuclear.bridge.ModEnvironment.hasCobblemon || org.cyuCBMclean.cyuclear.bridge.ModEnvironment.hasPixelmon
+            "true", "yes", "on", "1" -> true
+            else -> false
+        }
+        entityPokemonEnabled = entityPokemonActive
+        pokemonProtectPlayerOwned = config.getBoolean("hooks.pokemon.protect.player-owned", config.getBoolean("targets.entities.protections.player-owned-pokemon", true))
+        pokemonProtectBattling = config.getBoolean("hooks.pokemon.protect.battling", true)
+        pokemonProtectPasture = config.getBoolean("hooks.pokemon.protect.pasture", true)
+        pokemonProtectPokeball = config.getBoolean("hooks.pokemon.protect.pokeball", true)
+        pokemonProtectNpc = config.getBoolean("hooks.pokemon.protect.npc", true)
+        pokemonProtectShiny = config.getBoolean("hooks.pokemon.protect.shiny", true)
+        pokemonProtectLegendary = config.getBoolean("hooks.pokemon.protect.legendary", true)
+        pokemonProtectBoss = config.getBoolean("hooks.pokemon.protect.boss", true)
+        pokemonExcludeFromChunkLimit = config.getBoolean("hooks.pokemon.exclude-from-chunk-limit", true)
+        pokemonExcludeFromPanicCount = config.getBoolean("hooks.pokemon.exclude-from-panic-count", true)
+
+        val modsModeRaw = config.get("hooks.mods.enabled")?.toString()?.trim()?.lowercase()
+        entityModsActive = when (modsModeRaw) {
+            null, "", "auto" -> org.cyuCBMclean.cyuclear.bridge.ModEnvironment.isModdedServer
+            "true", "yes", "on", "1" -> true
+            else -> false
+        }
+        modProtectUnknownEntities = config.getBoolean("hooks.mods.protect-unknown-entities", false)
+        modProtectedNamespaces = if (config.contains("hooks.mods.protected-namespaces")) {
+            config.getStringList("hooks.mods.protected-namespaces").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        } else {
+            setOf("create")
+        }
+        modProtectedEntities = config.getStringList("hooks.mods.protected-entities").map { it.trim() }.filter { it.isNotEmpty() }
+        modProtectedEntityMatcher = IdMatcher.compile(
+            MatchMode.EXACT,
+            modProtectedEntities,
+            "hooks.mods.protected-entities",
+            Cyuclear.instance.logger::warning
+        )
+        modProtectedEntitiesHasVanillaRule = modProtectedEntities.any {
+            it.contains("minecraft:", ignoreCase = true) || !it.contains(':')
+        }
+        modExcludeFromChunkLimit = config.getBoolean("hooks.mods.exclude-from-chunk-limit", false)
+        modExcludeFromPanicCount = config.getBoolean("hooks.mods.exclude-from-panic-count", false)
+
+        vehicleStackEnabled = config.getBoolean("limits.vehicle-stack.enabled", true)
+        vehicleStackMaxMinecarts = config.getInt("limits.vehicle-stack.max-minecarts-per-block", 4).coerceAtLeast(0)
+        vehicleStackMaxBoats = config.getInt("limits.vehicle-stack.max-boats-per-block", 3).coerceAtLeast(0)
+        vehicleStackBlockCreate = config.getBoolean("limits.vehicle-stack.block-create", true)
+        vehicleStackCleanOnMove = config.getBoolean("limits.vehicle-stack.clean-on-move", true)
+        vehicleStackCleanOnScan = config.getBoolean("limits.vehicle-stack.clean-on-scan", true)
+        vehicleStackProtectWithPassengers = config.getBoolean("limits.vehicle-stack.protect-with-passengers", true)
+        vehicleStackProtectNonEmptyContainers = config.getBoolean("limits.vehicle-stack.protect-non-empty-containers", true)
+        vehicleStackProtectNamed = config.getBoolean("limits.vehicle-stack.protect-named", true)
+        mobStackEnabled = config.getBoolean("limits.mob-stack.enabled", false)
+        mobStackMaxPerBlock = config.getInt("limits.mob-stack.max-per-block", 12).coerceAtLeast(0)
+        mobStackSameTypeOnly = config.getBoolean("limits.mob-stack.same-type-only", true)
+        mobStackBlockSpawn = config.getBoolean("limits.mob-stack.block-spawn", false)
+        mobStackCleanOnScan = config.getBoolean("limits.mob-stack.clean-on-scan", true)
+        xpMergeEnabled = config.getBoolean("limits.xp-merge.enabled", true)
+        xpMergeMinOrbs = config.getInt("limits.xp-merge.min-orbs-to-merge", 4).coerceAtLeast(2)
+        xpMergeOnScan = config.getBoolean("limits.xp-merge.merge-on-scan", true)
+        xpMergeMaxOrbValue = config.getInt("limits.xp-merge.max-orb-value", 32767).coerceIn(1, 32767)
+        val detailUsesPokemon = entityDetailRules.any { it.usesPokemon }
+        val areaUsesPokemon = AreaRules.hasPokemonEntityRules()
+        entityPokemonRulesPresent = TargetRuleCapabilities.hasPokemonRules(entityRuleGroups) || namedRules.entityUsesPokemon || detailUsesPokemon || areaUsesPokemon
+        entityPokemonFullRulesRequired = TargetRuleCapabilities.requiresFullPokemonRules(entityRuleGroups) || namedRules.entityRequiresFullPokemon || areaUsesPokemon
         entityPokemonLightRules = TargetRuleCapabilities.collectLightPokemonRules(entityRuleGroups) + namedRules.entityLightPokemonRules
-        entityRealtimePokemonRulesPresent = TargetRuleCapabilities.hasPokemonRules(realtimeRuleGroups) || namedRules.entityUsesPokemon
-        entityRealtimePokemonFullRulesRequired = TargetRuleCapabilities.requiresFullPokemonRules(realtimeRuleGroups) || namedRules.entityRequiresFullPokemon
+        entityRealtimePokemonRulesPresent = TargetRuleCapabilities.hasPokemonRules(realtimeRuleGroups) || namedRules.entityUsesPokemon || detailUsesPokemon || areaUsesPokemon
+        entityRealtimePokemonFullRulesRequired = TargetRuleCapabilities.requiresFullPokemonRules(realtimeRuleGroups) || namedRules.entityRequiresFullPokemon || areaUsesPokemon
         entityRealtimePokemonLightRules = TargetRuleCapabilities.collectLightPokemonRules(realtimeRuleGroups) + namedRules.entityLightPokemonRules
-        entityMythicRulesPresent = TargetRuleCapabilities.hasMythicRules(entityRuleGroups) || namedRules.entityUsesMythic
-        entityRealtimeMythicRulesPresent = TargetRuleCapabilities.hasMythicRules(realtimeRuleGroups) || namedRules.entityUsesMythic
+        entityMythicRulesPresent = TargetRuleCapabilities.hasMythicRules(entityRuleGroups) || namedRules.entityUsesMythic || AreaRules.hasMythicEntityRules()
+        entityRealtimeMythicRulesPresent = TargetRuleCapabilities.hasMythicRules(realtimeRuleGroups) || namedRules.entityUsesMythic || AreaRules.hasMythicEntityRules()
 
         worldMode = normalizeMode(config.getString("worlds.mode"), "blacklist")
         worldList = config.getStringList("worlds.list")
@@ -793,6 +945,12 @@ object Settings {
         )
         maxGlobalEntities = getInt("limits.panic.max-global-entities", "panic-mode.max-global-entities", 5000)
         panicCheckIntervalMillis = config.getLong("limits.panic.check-interval-seconds", 15L).coerceIn(5L, 300L) * 1000L
+        panicTpsEnabled = config.getBoolean("limits.panic.tps-trigger.enabled", false)
+        panicTpsMinTps = config.getDouble("limits.panic.tps-trigger.min-tps", 17.5).coerceIn(1.0, 20.0)
+        panicTpsMaxMspt = config.getDouble("limits.panic.tps-trigger.max-mspt", 55.0).coerceAtLeast(0.0)
+        panicTpsSustainSeconds = config.getInt("limits.panic.tps-trigger.sustain-seconds", 15).coerceAtLeast(1)
+        panicTpsHotspotsOnly = config.getBoolean("limits.panic.tps-trigger.hotspots-only", true)
+        panicTpsCooldownSeconds = config.getInt("limits.panic.tps-trigger.cooldown-seconds", 60).coerceAtLeast(5)
 
         soundEnabled = config.getBoolean("sounds.enabled", false)
         soundSettings = soundDefaults.mapValues { (key, fallback) ->

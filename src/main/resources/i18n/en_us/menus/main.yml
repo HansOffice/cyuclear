@@ -1,0 +1,65 @@
+# CyuClear Menu Configuration (Main guide for menus/, see docs for full placeholders and actions)
+#
+# Common fields
+#   title              - Menu title supporting color codes and placeholders
+#   layout             - Character grid, 9 chars per row, up to 6 rows (* for empty or list slots)
+#   items              - Button map (single character key, unmapped chars stay empty)
+#   material           - Material name (use fallback-material and hide-flags: all)
+#   show-when          - Conditional display (has-prev / has-next, falls back to border)
+#   name / lore        - Button display name and lore lines
+#
+# Color syntax
+#   &#RRGGBB / <#RRGGBB>  - Hex color
+#   &a &l / <aqua>        - Legacy codes and named tags
+#   <gradient:#A:#B:#C>   - Gradient text (close with </gradient>)
+#
+# Common click actions
+#   [close] / [refresh]        - Close menu / Refresh current menu
+#   [open] <menu>              - Open another menu
+#   [prev-page] / [next-page]  - Turn pages in list menus
+#   [player] / [console] <cmd> - Run command as player or console
+#   [message] / [sound]        - Send chat message / Play sound
+
+title: "<gradient:#58C7FF:#7DE2B8><bold>CyuClear</bold></gradient> <dark_gray>|</dark_gray> <gray>Cleanup Rules</gray>"
+layout:
+  - "#########"
+  - "#*I*E*R*#"
+  - "#*******#"
+  - "####X####"
+items:
+  "#":
+    material: LIGHT_BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: " "
+  "I":
+    material: CHEST
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lDropped Item Rules"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "E":
+    material: ZOMBIE_HEAD
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lEntity Cleanup Rules"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "R":
+    material: REDSTONE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&lRealtime Spawn Rules"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "X":
+    material: RED_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&lClose"
+    lore:
+      - "&#8A96A8Close current menu"
+    actions:
+      - "[sound] BLOCK_CHEST_CLOSE"
+      - "[close]"

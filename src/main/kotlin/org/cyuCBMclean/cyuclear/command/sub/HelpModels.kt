@@ -7,27 +7,63 @@ data class HelpLine(
     val permission: String?,
 )
 
-val MAIN_HELP_LINES = listOf(
-    HelpLine("help-bin", "&#D7DEE8› /cyuclear bin &#8A96A8打开虚空垃圾桶", "/cyuclear bin", "cyuclear.use"),
-    HelpLine("help-items", "&#D7DEE8› /cyuclear items &#8A96A8手动清理全服掉落物", "/cyuclear items", "cyuclear.admin"),
-    HelpLine("help-entities", "&#D7DEE8› /cyuclear entities &#8A96A8手动清理全服游荡实体", "/cyuclear entities", "cyuclear.admin"),
-    HelpLine("help-all", "&#D7DEE8› /cyuclear all &#8A96A8手动执行全量大扫除", "/cyuclear all", "cyuclear.admin"),
-    HelpLine("help-check", "&#D7DEE8› /cyuclear check &#8A96A8显示准星目标的判定过程", "/cyuclear check", "cyuclear.admin"),
-    HelpLine("help-preview", "&#D7DEE8› /cyuclear preview &#8A96A8预演本次清理，不删除实体", "/cyuclear preview", "cyuclear.admin"),
-    HelpLine("help-status", "&#D7DEE8› /cyuclear status &#8A96A8查看性能参数、名单规模与 Hook 状态", "/cyuclear status", "cyuclear.admin"),
-    HelpLine("help-reload", "&#D7DEE8› /cyuclear reload &#8A96A8重载配置并应用总开关", "/cyuclear reload", "cyuclear.admin"),
-    HelpLine("help-lang", "&#D7DEE8› /cyuclear lang <zh_cn|en_us> &#8A96A8切换插件语言", "/cyuclear lang ", "cyuclear.admin"),
-    HelpLine("help-cluster", "&#D7DEE8› /cyuclear cluster &#8A96A8查看跨服连接与严格版本身份", "/cyuclear cluster", "cyuclear.admin"),
-    HelpLine("help-menu", "&#D7DEE8› /cyuclear menu &#8A96A8打开管理中心", "/cyuclear menu", "cyuclear.admin"),
-    HelpLine("help-runs", "&#D7DEE8› /cyuclear runs [页码] &#8A96A8查看历史清理批次", "/cyuclear runs", "cyuclear.admin"),
-    HelpLine("help-run", "&#D7DEE8› /cyuclear run <批次> [details|reasons] &#8A96A8查看批次详情", "/cyuclear run ", "cyuclear.admin"),
-    HelpLine("help-recover", "&#D7DEE8› /cyuclear recover <批次> &#8A96A8打开指定批次的恢复物品", "/cyuclear recover ", "cyuclear.admin"),
-    HelpLine("help-hotspots", "&#D7DEE8› /cyuclear hotspots [页码] &#8A96A8查看热点区块", "/cyuclear hotspots", "cyuclear.admin"),
-    HelpLine("help-here", "&#D7DEE8› /cyuclear here [items|entities|all] &#8A96A8清理当前脚下区块", "/cyuclear here", "cyuclear.admin"),
-    HelpLine("help-tp", "&#D7DEE8› /cyuclear tp <世界> <x> [y] <z> &#8A96A8安全传送至指定坐标", "/cyuclear tp ", "cyuclear.admin"),
-    HelpLine("help-back", "&#D7DEE8› /cyuclear back &#8A96A8返回上一次传送前的原点", "/cyuclear back", "cyuclear.admin"),
-    HelpLine("help-cancel", "&#D7DEE8› /cyuclear cancel &#8A96A8停止当前清理", "/cyuclear cancel", "cyuclear.admin"),
-    HelpLine("help-doctor", "&#D7DEE8› /cyuclear doctor &#8A96A8检查配置文件和菜单", "/cyuclear doctor", "cyuclear.admin"),
-    HelpLine("help-snapshot", "&#D7DEE8› /cyuclear snapshot &#8A96A8备份当前配置", "/cyuclear snapshot", "cyuclear.admin"),
-    HelpLine("help-history", "&#D7DEE8› /cyuclear history [玩家] [页码] &#8A96A8查看虚空桶领取记录", "/cyuclear history", "cyuclear.admin")
+data class HelpCategory(
+    val id: String,
+    val nameKey: String,
+    val fallbackName: String,
+    val fallbackEnName: String,
+    val lines: List<HelpLine>,
 )
+
+val HELP_CATEGORIES = listOf(
+    HelpCategory(
+        id = "basic",
+        nameKey = "help-cat-basic",
+        fallbackName = "常用功能",
+        fallbackEnName = "General",
+        lines = listOf(
+            HelpLine("help-bin", "&#5B6472› &#E2E8F0/cc bin &#5B6472- &#94A3B8打开虚空垃圾桶", "/cc bin", "cyuclear.use"),
+            HelpLine("help-admin", "&#5B6472› &#E2E8F0/cc admin &#5B6472- &#94A3B8打开管理菜单", "/cc admin", "cyuclear.admin"),
+            HelpLine("help-menu", "&#5B6472› &#E2E8F0/cc menu &#5B6472- &#94A3B8打开管理菜单", "/cc menu", "cyuclear.admin"),
+            HelpLine("help-help", "&#5B6472› &#E2E8F0/cc help &#7DD3FC[专题] [页码] &#5B6472- &#94A3B8查看帮助列表", "/cc help", "cyuclear.use")
+        )
+    ),
+    HelpCategory(
+        id = "cleanup",
+        nameKey = "help-cat-cleanup",
+        fallbackName = "清理恢复",
+        fallbackEnName = "Cleanup",
+        lines = listOf(
+            HelpLine("help-items", "&#5B6472› &#E2E8F0/cc items &#5B6472- &#94A3B8手动清理全服掉落物", "/cc items", "cyuclear.admin"),
+            HelpLine("help-entities", "&#5B6472› &#E2E8F0/cc entities &#5B6472- &#94A3B8手动清理全服游荡实体", "/cc entities", "cyuclear.admin"),
+            HelpLine("help-all", "&#5B6472› &#E2E8F0/cc all &#5B6472- &#94A3B8手动执行全服大扫除", "/cc all", "cyuclear.admin"),
+            HelpLine("help-here", "&#5B6472› &#E2E8F0/cc here &#7DD3FC[items|entities|all] &#5B6472- &#94A3B8清理当前脚下区块", "/cc here", "cyuclear.admin"),
+            HelpLine("help-cancel", "&#5B6472› &#E2E8F0/cc cancel &#5B6472- &#94A3B8停止当前清理", "/cc cancel", "cyuclear.admin"),
+            HelpLine("help-preview", "&#5B6472› &#E2E8F0/cc preview &#5B6472- &#94A3B8预演本次清理且不删除实体", "/cc preview", "cyuclear.admin"),
+            HelpLine("help-check", "&#5B6472› &#E2E8F0/cc check &#5B6472- &#94A3B8查看准星目标的判定结果", "/cc check", "cyuclear.admin"),
+            HelpLine("help-runs", "&#5B6472› &#E2E8F0/cc runs &#7DD3FC[页码] &#5B6472- &#94A3B8查看历史清理批次", "/cc runs", "cyuclear.admin"),
+            HelpLine("help-run", "&#5B6472› &#E2E8F0/cc run &#7DD3FC<批次> [details|reasons] &#5B6472- &#94A3B8查看批次详情", "/cc run ", "cyuclear.admin"),
+            HelpLine("help-recover", "&#5B6472› &#E2E8F0/cc recover &#7DD3FC<批次> &#5B6472- &#94A3B8打开指定批次的恢复物品", "/cc recover ", "cyuclear.admin"),
+            HelpLine("help-hotspots", "&#5B6472› &#E2E8F0/cc hotspots &#7DD3FC[页码] &#5B6472- &#94A3B8查看热点区块", "/cc hotspots", "cyuclear.admin"),
+            HelpLine("help-tp", "&#5B6472› &#E2E8F0/cc tp &#7DD3FC<世界> <x> [y] <z> &#5B6472- &#94A3B8安全传送至指定坐标", "/cc tp ", "cyuclear.admin"),
+            HelpLine("help-back", "&#5B6472› &#E2E8F0/cc back &#5B6472- &#94A3B8返回上一次传送前的位置", "/cc back", "cyuclear.admin"),
+            HelpLine("help-history", "&#5B6472› &#E2E8F0/cc history &#7DD3FC[玩家] [页码] &#5B6472- &#94A3B8查看虚空桶领取记录", "/cc history", "cyuclear.admin")
+        )
+    ),
+    HelpCategory(
+        id = "system",
+        nameKey = "help-cat-system",
+        fallbackName = "系统管理",
+        fallbackEnName = "System",
+        lines = listOf(
+            HelpLine("help-status", "&#5B6472› &#E2E8F0/cc status &#5B6472- &#94A3B8查看运行状态、名单规模与联动状态", "/cc status", "cyuclear.admin"),
+            HelpLine("help-cluster", "&#5B6472› &#E2E8F0/cc cluster &#5B6472- &#94A3B8查看跨服连接与集群身份", "/cc cluster", "cyuclear.admin"),
+            HelpLine("help-doctor", "&#5B6472› &#E2E8F0/cc doctor &#5B6472- &#94A3B8检查配置文件和菜单", "/cc doctor", "cyuclear.admin"),
+            HelpLine("help-snapshot", "&#5B6472› &#E2E8F0/cc snapshot &#5B6472- &#94A3B8备份当前配置", "/cc snapshot", "cyuclear.admin"),
+            HelpLine("help-lang", "&#5B6472› &#E2E8F0/cc lang &#7DD3FC<zh_cn|en_us|auto> [--files] &#5B6472- &#94A3B8切换插件语言或重写配置注释", "/cc lang ", "cyuclear.admin"),
+            HelpLine("help-reload", "&#5B6472› &#E2E8F0/cc reload &#5B6472- &#94A3B8重载配置并应用总开关", "/cc reload", "cyuclear.admin")
+        )
+    )
+)
+
+val MAIN_HELP_LINES = HELP_CATEGORIES.flatMap { it.lines }

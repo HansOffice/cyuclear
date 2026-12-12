@@ -21,14 +21,19 @@ object MenuHeadFactory {
         PLAYER
     }
 
+    private const val MAX_OWNER_CACHE_SIZE = 512
     private val unresolvedToken = Regex("%[^%\\s]+%")
     private val textureUrl = Regex("\\\"url\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
     private val warnings = ConcurrentHashMap.newKeySet<String>()
     private val ownerCache = ConcurrentHashMap<String, OfflinePlayer>()
 
-    fun reload() {
+    fun clearCache() {
         warnings.clear()
         ownerCache.clear()
+    }
+
+    fun reload() {
+        clearCache()
         MenuHeadTextureBridge.reload()
     }
 
@@ -134,11 +139,15 @@ object MenuHeadFactory {
         val text = value.trim().takeIf { it.isNotEmpty() } ?: return null
         Bukkit.getPlayerExact(text)?.let { return it }
         val key = text.lowercase(Locale.ROOT)
+        ownerCache[key]?.let { return it }
         return runCatching {
-            ownerCache.computeIfAbsent(key) {
-                val uuid = runCatching { UUID.fromString(text) }.getOrNull()
-                if (uuid != null) Bukkit.getOfflinePlayer(uuid) else Bukkit.getOfflinePlayer(text)
+            val uuid = runCatching { UUID.fromString(text) }.getOrNull()
+            val resolved = if (uuid != null) Bukkit.getOfflinePlayer(uuid) else Bukkit.getOfflinePlayer(text)
+            if (ownerCache.size >= MAX_OWNER_CACHE_SIZE) {
+                ownerCache.clear()
             }
+            ownerCache[key] = resolved
+            resolved
         }.getOrNull()
     }
 

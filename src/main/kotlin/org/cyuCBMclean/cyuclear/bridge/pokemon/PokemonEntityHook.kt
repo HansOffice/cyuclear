@@ -20,7 +20,11 @@ object PokemonEntityHook {
     fun getFilterIds(entity: Entity, namespaceId: String): Set<String> {
         val rulesPresent = Settings.entityPokemonRulesPresent || Settings.entityRealtimePokemonRulesPresent
         val fullRulesRequired = Settings.entityPokemonFullRulesRequired || Settings.entityRealtimePokemonFullRulesRequired
-        val lightRules = Settings.entityPokemonLightRules + Settings.entityRealtimePokemonLightRules
+        val lightRules = when {
+            Settings.entityPokemonLightRules.isEmpty() -> Settings.entityRealtimePokemonLightRules
+            Settings.entityRealtimePokemonLightRules.isEmpty() -> Settings.entityPokemonLightRules
+            else -> Settings.entityPokemonLightRules + Settings.entityRealtimePokemonLightRules
+        }
         return getFilterIds(entity, namespaceId, rulesPresent, fullRulesRequired, lightRules)
     }
 
@@ -32,9 +36,12 @@ object PokemonEntityHook {
         lightRules: Set<String>,
         requireOwnedId: Boolean = false
     ): Set<String> {
-        if (!Settings.entityPokemonEnabled) return emptySet()
+        if (!Settings.entityPokemonActive) return emptySet()
         val includeOwned = Settings.entityPokemonIgnorePlayerOwned || requireOwnedId
         if (!rulesPresent && !includeOwned) return emptySet()
+
+        val providerKey = ProviderKey(entity.javaClass, namespaceId)
+        if (providerHints[providerKey] == ProviderHint.NONE) return emptySet()
 
         val profile = cacheProfile(rulesPresent, fullRulesRequired)
         val cacheKey = CacheKey(
@@ -60,11 +67,142 @@ object PokemonEntityHook {
                 resolveOwnedOnly(entity, namespaceId)
             }
         }
+        if (ids.isEmpty() && providerHints[providerKey] == ProviderHint.NONE) {
+            return emptySet()
+        }
 
         if (cache.size >= MAX_CACHE_SIZE) pruneCache(now)
         if (cache.size >= MAX_CACHE_SIZE && !holdingScan()) cache.clear()
         cache[cacheKey] = CachedIds(now + CACHE_MILLIS, ids, holdingScan())
         return ids
+    }
+
+    fun isPokemonEntity(entity: Entity, namespaceId: String): Boolean {
+        if (!Settings.entityPokemonActive) return false
+        return resolveSource(entity, namespaceId) != null
+    }
+
+    fun evaluateProtection(entity: Entity, namespaceId: String, ignoreOwned: Boolean = false): String? {
+        if (!Settings.entityPokemonActive) return null
+        val isEn = org.cyuCBMclean.cyuclear.config.Language.isEnglish
+        val lower = namespaceId.lowercase()
+        val className = entity.javaClass.name
+        val isPokemonNamespace = lower.startsWith("cobblemon:") || lower.startsWith("pixelmon:")
+        val providerKey = ProviderKey(entity.javaClass, namespaceId)
+        val knownNonPokemon = providerHints[providerKey] == ProviderHint.NONE
+        if (!isPokemonNamespace && knownNonPokemon &&
+            !className.contains("PokeBall", ignoreCase = true) &&
+            !className.contains("pixelmon", ignoreCase = true) &&
+            !className.contains("cobblemon", ignoreCase = true)
+        ) {
+            return null
+        }
+
+        var handleClassNameLoaded = false
+        var cachedHandleClassName = ""
+        fun handleClassName(): String {
+            if (!handleClassNameLoaded) {
+                cachedHandleClassName = PokemonReflection.handle(entity)?.javaClass?.name.orEmpty()
+                handleClassNameLoaded = true
+            }
+            return cachedHandleClassName
+        }
+
+        if (Settings.pokemonProtectPokeball) {
+            if ((isPokemonNamespace && (lower.contains("pokeball") || lower.contains("poke_ball"))) ||
+                className.contains("PokeBall", ignoreCase = true) ||
+                handleClassName().contains("PokeBall", ignoreCase = true)
+            ) {
+                return if (isEn) "Pokemon PokeBall protection" else "宝可梦精灵球保护"
+            }
+        }
+        if (Settings.pokemonProtectNpc) {
+            if ((isPokemonNamespace && (lower.contains("npc") || lower.contains("statue") || lower.contains("trainer"))) ||
+                (className.contains("pixelmon", ignoreCase = true) && (className.contains("NPC") || className.contains("Statue"))) ||
+                (handleClassName().contains("pixelmon", ignoreCase = true) && (handleClassName().contains("NPC") || handleClassName().contains("Statue"))) ||
+                (className.contains("cobblemon", ignoreCase = true) && className.contains("NPC")) ||
+                (handleClassName().contains("cobblemon", ignoreCase = true) && handleClassName().contains("NPC"))
+            ) {
+                return if (isEn) "Pokemon NPC protection" else "宝可梦 NPC 保护"
+            }
+        }
+
+        if (knownNonPokemon) return null
+        val resolved = resolveSource(entity, namespaceId) ?: return null
+        val provider = resolved.provider
+        val source = resolved.source
+        val pokemon = findPokemonData(source) ?: return null
+
+        if (!ignoreOwned && Settings.pokemonProtectPlayerOwned) {
+            val owned = if (provider == "cobblemon") isCobblemonOwned(pokemon, source) else isPixelmonOwned(pokemon, source)
+            if (owned) return if (isEn) "Player-owned Pokemon protection" else "玩家宝可梦保护"
+        }
+        if (Settings.pokemonProtectBattling) {
+            val battling = if (provider == "cobblemon") {
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isBattling")) ||
+                    PokemonReflection.booleanValue(PokemonReflection.call(source, "isBusy")) ||
+                    PokemonReflection.call(source, "getBattleId") != null
+            } else {
+                PokemonReflection.call(source, "getBattleController") != null ||
+                    PokemonReflection.call(source, "battleController") != null
+            }
+            if (battling) return if (isEn) "Battling Pokemon protection" else "对战中宝可梦保护"
+        }
+        if (Settings.pokemonProtectPasture && provider == "cobblemon") {
+            if (PokemonReflection.call(source, "getTethering") != null ||
+                PokemonReflection.call(source, "tethering") != null
+            ) {
+                return if (isEn) "Pasture Pokemon protection" else "牧场宝可梦保护"
+            }
+        }
+        val species = PokemonReflection.call(pokemon, "getSpecies")
+        val form = if (provider == "cobblemon") PokemonReflection.call(pokemon, "getForm") else null
+        val cobblemonAspects: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+            if (provider == "cobblemon") collectNormalizedStrings(PokemonReflection.call(pokemon, "getAspects")) else emptySet()
+        }
+        val cobblemonLabels: Set<String> by lazy(LazyThreadSafetyMode.NONE) {
+            if (provider != "cobblemon") {
+                emptySet()
+            } else {
+                val out = HashSet<String>()
+                out.addAll(collectNormalizedStrings(PokemonReflection.call(species, "getLabels")))
+                out.addAll(collectNormalizedStrings(PokemonReflection.call(form, "getLabels")))
+                out
+            }
+        }
+        if (Settings.pokemonProtectShiny) {
+            val shiny = PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isShiny")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "getShiny")) ||
+                "shiny" in cobblemonAspects
+            if (shiny) return if (isEn) "Shiny Pokemon protection" else "闪光宝可梦保护"
+        }
+        if (Settings.pokemonProtectLegendary) {
+            val rare = PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isLegendary")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isMythical")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isUltraBeast")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isParadox")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(species, "isLegendary")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(species, "isMythical")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(species, "isUltraBeast")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(species, "isParadox")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isLegendary")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isMythical")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isUltraBeast")) ||
+                cobblemonLabels.any { it in RARE_LABELS }
+            if (rare) return if (isEn) "Rare Pokemon protection" else "稀有宝可梦保护"
+        }
+        if (Settings.pokemonProtectBoss) {
+            val boss = PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isBoss")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isBossPokemon")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isBoss")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isBossPokemon")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isTotem")) ||
+                PokemonReflection.booleanValue(PokemonReflection.call(source, "isNoble")) ||
+                "boss" in cobblemonLabels ||
+                cobblemonAspects.any { it == "boss" || it == "totem" || it == "noble" }
+            if (boss) return if (isEn) "Boss Pokemon protection" else "Boss 宝可梦保护"
+        }
+        return null
     }
 
     fun beginScanHold() {
@@ -176,9 +314,12 @@ object PokemonEntityHook {
         addBooleanTag(tags, pokemon, "isLegendary", "legendary")
         addBooleanTag(tags, pokemon, "isMythical", "mythical")
         addBooleanTag(tags, pokemon, "isUltraBeast", "ultra_beast")
+        addBooleanTag(tags, pokemon, "isParadox", "paradox")
+        addBooleanTag(tags, pokemon, "isBoss", "boss")
         addBooleanTag(tags, species, "isLegendary", "legendary")
         addBooleanTag(tags, species, "isMythical", "mythical")
         addBooleanTag(tags, species, "isUltraBeast", "ultra_beast")
+        addBooleanTag(tags, species, "isParadox", "paradox")
         addBooleanTag(tags, source, "isLegendary", "legendary")
         addBooleanTag(tags, source, "isMythical", "mythical")
         addBooleanTag(tags, source, "isUltraBeast", "ultra_beast")
@@ -307,82 +448,68 @@ object PokemonEntityHook {
 
         val pokemon = findPokemonData(source) ?: return ids
         val species = PokemonReflection.call(pokemon, "getSpecies")
-
-        when (provider) {
-            "cobblemon" -> {
-                if ("legendary" in lightRules) {
-                    addLightBooleanIds(ids, source, "isLegendary", "legendary", provider)
-                    addLightBooleanIds(ids, pokemon, "isLegendary", "legendary", provider)
-                    addLightBooleanIds(ids, species, "isLegendary", "legendary", provider)
-                }
-                if ("mythical" in lightRules) {
-                    addLightBooleanIds(ids, source, "isMythical", "mythical", provider)
-                    addLightBooleanIds(ids, pokemon, "isMythical", "mythical", provider)
-                    addLightBooleanIds(ids, species, "isMythical", "mythical", provider)
-                }
-                if ("ultra_beast" in lightRules) {
-                    addLightBooleanIds(ids, source, "isUltraBeast", "ultra_beast", provider)
-                    addLightBooleanIds(ids, pokemon, "isUltraBeast", "ultra_beast", provider)
-                    addLightBooleanIds(ids, species, "isUltraBeast", "ultra_beast", provider)
-                }
-                if ("shiny" in lightRules && (PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "getShiny")) ||
-                    PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isShiny"))
-                )) {
-                    ids.add("pokemon:shiny=true")
-                }
-                if (needsOwned && isCobblemonOwned(pokemon, source)) {
-                    addOwnedIds(ids, provider)
+        val targets = arrayOf(source, pokemon, species)
+        for ((ruleKey, tagName, methods) in LIGHT_FLAG_RULES) {
+            if (ruleKey !in lightRules) continue
+            for (method in methods) {
+                for (target in targets) {
+                    addLightBooleanIds(ids, target, method, tagName, provider)
                 }
             }
-            "pixelmon" -> {
-                if ("legendary" in lightRules) {
-                    addLightBooleanIds(ids, source, "isLegendary", "legendary", provider)
-                    addLightBooleanIds(ids, pokemon, "isLegendary", "legendary", provider)
-                    addLightBooleanIds(ids, species, "isLegendary", "legendary", provider)
+        }
+        if (provider == "cobblemon") {
+            val form = PokemonReflection.call(pokemon, "getForm")
+            for (label in collectNormalizedStrings(PokemonReflection.call(species, "getLabels")) +
+                collectNormalizedStrings(PokemonReflection.call(form, "getLabels"))
+            ) {
+                val normalized = when (label) {
+                    "ultrabeast" -> "ultra_beast"
+                    "gmax" -> "gigantamax"
+                    else -> label
                 }
-                if ("mythical" in lightRules) {
-                    addLightBooleanIds(ids, source, "isMythical", "mythical", provider)
-                    addLightBooleanIds(ids, pokemon, "isMythical", "mythical", provider)
-                    addLightBooleanIds(ids, species, "isMythical", "mythical", provider)
-                }
-                if ("ultra_beast" in lightRules) {
-                    addLightBooleanIds(ids, source, "isUltraBeast", "ultra_beast", provider)
-                    addLightBooleanIds(ids, pokemon, "isUltraBeast", "ultra_beast", provider)
-                    addLightBooleanIds(ids, species, "isUltraBeast", "ultra_beast", provider)
-                }
-                if ("paradox" in lightRules) {
-                    addLightBooleanIds(ids, source, "isParadox", "paradox", provider)
-                    addLightBooleanIds(ids, pokemon, "isParadox", "paradox", provider)
-                }
-                if ("mega" in lightRules) {
-                    addLightBooleanIds(ids, source, "isMega", "mega", provider)
-                    addLightBooleanIds(ids, pokemon, "isMega", "mega", provider)
-                }
-                if ("gigantamax" in lightRules) {
-                    addLightBooleanIds(ids, source, "isGigantamax", "gigantamax", provider)
-                    addLightBooleanIds(ids, source, "hasGigantamaxFactor", "gmax", provider)
-                    addLightBooleanIds(ids, pokemon, "isGigantamax", "gigantamax", provider)
-                    addLightBooleanIds(ids, pokemon, "hasGigantamaxFactor", "gmax", provider)
-                }
-                if ("boss" in lightRules) {
-                    addLightBooleanIds(ids, source, "isBoss", "boss", provider)
-                    addLightBooleanIds(ids, source, "isBossPokemon", "boss", provider)
-                    addLightBooleanIds(ids, pokemon, "isBoss", "boss", provider)
-                    addLightBooleanIds(ids, pokemon, "isBossPokemon", "boss", provider)
-                }
-                if ("shiny" in lightRules && (PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isShiny")) ||
-                    PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "getShiny"))
-                )) {
-                    ids.add("pokemon:shiny=true")
-                }
-                if (needsOwned && isPixelmonOwned(pokemon, source)) {
-                    addOwnedIds(ids, provider)
+                if (normalized in lightRules) {
+                    ids.add("pokemon:tag=$normalized")
+                    ids.add("cobblemon:label=$label")
                 }
             }
+            if ("shiny" in lightRules && "shiny" in collectNormalizedStrings(PokemonReflection.call(pokemon, "getAspects"))) {
+                ids.add("pokemon:shiny=true")
+            }
+        }
+        if ("shiny" in lightRules && (PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "isShiny")) ||
+            PokemonReflection.booleanValue(PokemonReflection.call(pokemon, "getShiny"))
+        )) {
+            ids.add("pokemon:shiny=true")
+        }
+        if (needsOwned) {
+            val owned = if (provider == "cobblemon") isCobblemonOwned(pokemon, source) else isPixelmonOwned(pokemon, source)
+            if (owned) addOwnedIds(ids, provider)
         }
 
         return ids
     }
+
+    private fun collectNormalizedStrings(raw: Any?): Set<String> {
+        val iterable = raw as? Iterable<*> ?: return emptySet()
+        val out = HashSet<String>()
+        for (item in iterable) {
+            val text = item?.toString()?.trim()?.lowercase()?.replace('-', '_')
+            if (!text.isNullOrEmpty()) out.add(text)
+        }
+        return out
+    }
+
+    private val RARE_LABELS = setOf("legendary", "mythical", "ultra_beast", "ultrabeast", "paradox")
+
+    private val LIGHT_FLAG_RULES = listOf(
+        Triple("legendary", "legendary", listOf("isLegendary")),
+        Triple("mythical", "mythical", listOf("isMythical")),
+        Triple("ultra_beast", "ultra_beast", listOf("isUltraBeast")),
+        Triple("paradox", "paradox", listOf("isParadox")),
+        Triple("mega", "mega", listOf("isMega")),
+        Triple("gigantamax", "gigantamax", listOf("isGigantamax", "hasGigantamaxFactor")),
+        Triple("boss", "boss", listOf("isBoss", "isBossPokemon"))
+    )
 
     private fun detectProvider(namespaceId: String, direct: Any, handle: Any?): String? {
         if (namespaceId.startsWith("cobblemon:", ignoreCase = true)) return "cobblemon"
@@ -397,6 +524,7 @@ object PokemonEntityHook {
     private fun cacheAbsentProvider(key: ProviderKey, namespaceId: String) {
         if (!namespaceId.startsWith("minecraft:", ignoreCase = true)) return
         if (namespaceId.endsWith(":unknown", ignoreCase = true)) return
+        if (key.entityClass.simpleName.contains("CustomEntity", ignoreCase = true)) return
         cacheProvider(key, ProviderHint.NONE)
     }
 

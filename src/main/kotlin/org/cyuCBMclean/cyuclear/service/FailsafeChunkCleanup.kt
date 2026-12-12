@@ -61,7 +61,7 @@ object FailsafeChunkCleanup {
                     if (!decision.remove) continue
                     val removal = StackerBridge.prepare(entity)
                     val quantity = removal.quantity()
-                    if (Settings.binEnabled && !Settings.clusterEnabled) {
+                    if (Settings.binEnabled && (!Settings.clusterEnabled || org.cyuCBMclean.cyuclear.cluster.ClusterManager.isActive())) {
                         val location = entity.location
                         val allowed = BinEntryRules.evaluate(
                             entity.itemStack,
@@ -89,8 +89,8 @@ object FailsafeChunkCleanup {
             if (recoveredAmount > 0) {
                 val wasClosed = VoidBinManager.expireTime == 0L
                 VoidBinManager.openWindow(Settings.voidBinExpireSeconds)
-                if (wasClosed && VoidBinManager.expireTime > 0L) {
-                    VoidBinNoticeManager.broadcastOpenHint(Settings.voidBinExpireSeconds)
+                if (wasClosed) {
+                    VoidBinNoticeManager.broadcastOpenHint(VoidBinNoticeManager.currentOpenState())
                 }
             }
         }

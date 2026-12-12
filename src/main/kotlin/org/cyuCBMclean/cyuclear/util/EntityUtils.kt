@@ -1,25 +1,18 @@
 package org.cyuCBMclean.cyuclear.util
 
 import org.bukkit.entity.Entity
-import org.bukkit.entity.LivingEntity
-import org.bukkit.entity.Player
-import org.bukkit.entity.Tameable
-import org.cyuCBMclean.cyuclear.config.Settings
 import org.cyuCBMclean.cyuclear.bridge.CraftEngineFurnitureHook
+import org.cyuCBMclean.cyuclear.bridge.ModEnvironment
 import org.cyuCBMclean.cyuclear.bridge.MythicMobsHook
 import org.cyuCBMclean.cyuclear.bridge.pokemon.PokemonEntityHook
-import org.cyuCBMclean.cyuclear.platform.EntityStateBridge
+import org.cyuCBMclean.cyuclear.config.Settings
 
 object EntityUtils {
 
     @JvmStatic
     fun getNamespaceId(entity: Entity): String {
-        return IdCompat.entityTypeId(entity.type)
-    }
-
-    @JvmStatic
-    fun isModded(entity: Entity): Boolean {
-        return IdCompat.namespace(getNamespaceId(entity)) != "minecraft"
+        val raw = IdCompat.entityTypeId(entity.type)
+        return ModEnvironment.resolveModNamespaceId(entity, raw)
     }
 
     @JvmStatic
@@ -69,31 +62,43 @@ object EntityUtils {
     }
 
     @JvmStatic
-    fun shouldIgnoreForChunkLimit(entity: Entity): Boolean {
-        if (Settings.entityCraftEngineEnabled && Settings.craftEngineExcludeFromChunkLimit && isCraftEngineFurniture(entity)) {
-            return true
-        }
-        if (!Settings.entityMythicEnabled || !Settings.mythicExcludeFromChunkLimit) return false
-        return MythicMobsHook.isMythicMob(entity)
-    }
+    fun shouldIgnoreForChunkLimit(entity: Entity): Boolean = shouldIgnoreExternal(
+        entity = entity,
+        excludeCraftEngine = Settings.craftEngineExcludeFromChunkLimit,
+        excludePokemon = Settings.pokemonExcludeFromChunkLimit,
+        excludeMod = Settings.modExcludeFromChunkLimit,
+        excludeMythic = Settings.mythicExcludeFromChunkLimit
+    )
 
     @JvmStatic
-    fun shouldIgnoreForPanicCount(entity: Entity): Boolean {
-        if (Settings.entityCraftEngineEnabled && Settings.craftEngineExcludeFromPanicCount && isCraftEngineFurniture(entity)) {
+    fun shouldIgnoreForPanicCount(entity: Entity): Boolean = shouldIgnoreExternal(
+        entity = entity,
+        excludeCraftEngine = Settings.craftEngineExcludeFromPanicCount,
+        excludePokemon = Settings.pokemonExcludeFromPanicCount,
+        excludeMod = Settings.modExcludeFromPanicCount,
+        excludeMythic = Settings.mythicExcludeFromPanicCount
+    )
+
+    private fun shouldIgnoreExternal(
+        entity: Entity,
+        excludeCraftEngine: Boolean,
+        excludePokemon: Boolean,
+        excludeMod: Boolean,
+        excludeMythic: Boolean
+    ): Boolean {
+        if (Settings.entityCraftEngineEnabled && excludeCraftEngine && isCraftEngineFurniture(entity)) {
             return true
         }
-        if (!Settings.entityMythicEnabled || !Settings.mythicExcludeFromPanicCount) return false
-        return MythicMobsHook.isMythicMob(entity)
-    }
-
-    @JvmStatic
-    fun isProtectedState(entity: Entity, ignoreNamed: Boolean, ignoreTamed: Boolean): Boolean {
-        if (entity is Player) return true
-        if (entity.hasMetadata("NPC")) return true
-        if (ignoreNamed && entity.customName != null) return true
-        if (Settings.entityIgnorePersistent && EntityStateBridge.isPersistent(entity)) return true
-        if (Settings.entityIgnoreNoDespawn && entity is LivingEntity && !entity.removeWhenFarAway) return true
-        if (ignoreTamed && entity is Tameable && entity.isTamed) return true
-        return false
+        val needNamespace = (Settings.entityPokemonActive && excludePokemon) || (Settings.entityModsActive && excludeMod)
+        if (needNamespace) {
+            val nsId = getNamespaceId(entity)
+            if (Settings.entityPokemonActive && excludePokemon && PokemonEntityHook.isPokemonEntity(entity, nsId)) {
+                return true
+            }
+            if (Settings.entityModsActive && excludeMod && ModEnvironment.isModProtectedForLimits(entity, nsId)) {
+                return true
+            }
+        }
+        return Settings.entityMythicEnabled && excludeMythic && MythicMobsHook.isMythicMob(entity)
     }
 }

@@ -25,16 +25,16 @@ object ConfigSnapshotManager {
         "sounds.yml",
         "lang/zh_cn.yml",
         "lang/en_us.yml",
-        "menu/main.yml",
-        "menu/target.yml",
-        "menu/list.yml",
-        "menu/bin.yml",
-        "menu/deposit-buffer.yml",
-        "menu/admin.yml",
-        "menu/runs.yml",
-        "menu/recovery.yml",
-        "menu/hotspots.yml",
-        "menu/hotspot-detail.yml"
+        "menus/main.yml",
+        "menus/target.yml",
+        "menus/list.yml",
+        "menus/bin.yml",
+        "menus/deposit-buffer.yml",
+        "menus/admin.yml",
+        "menus/runs.yml",
+        "menus/recovery.yml",
+        "menus/hotspots.yml",
+        "menus/hotspot-detail.yml"
     )
 
     fun create(reason: String): Result {

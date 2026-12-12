@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 object ClusterManager {
@@ -34,6 +35,7 @@ object ClusterManager {
     private val lastClaimedRunId = AtomicReference("")
     private val activeScanRunId = AtomicReference<String?>(null)
     private val cleanupResults = AtomicReference<Map<String, String>>(emptyMap())
+    private val generation = AtomicLong(0L)
 
     @Volatile
     private var executor: ScheduledExecutorService? = null
@@ -71,7 +73,12 @@ object ClusterManager {
             claimInFlight.set(false)
             return
         }
+        val expectedGen = generation.get()
         worker.execute {
+            if (generation.get() != expectedGen) {
+                claimInFlight.set(false)
+                return@execute
+            }
             try {
                 val claimed = activeStorage.claimCleanup(
                     ClusterClaimRequest(
@@ -108,7 +115,7 @@ object ClusterManager {
             } catch (error: Throwable) {
                 activeStorage.invalidate()
                 lastClaimedRunId.compareAndSet(cycle.runId, "")
-                handleIoFailure(error)
+                handleIoFailure(expectedGen, error)
             } finally {
                 claimInFlight.set(false)
             }
@@ -155,6 +162,14 @@ object ClusterManager {
         ClusterBinCoordinator.complete(reservation)
     }
 
+    internal fun completeSharedBinReservationAtomic(reservation: ClusterBinReservation, callback: (Boolean) -> Unit) {
+        if (!isActive()) {
+            callback(false)
+            return
+        }
+        ClusterBinCoordinator.completeAtomic(reservation, callback)
+    }
+
     internal fun releaseSharedBinReservation(reservation: ClusterBinReservation) {
         ClusterBinCoordinator.release(reservation)
     }
@@ -167,6 +182,19 @@ object ClusterManager {
         ClusterBinCoordinator.findPlayerReservations(playerId, callback)
     }
 
+    internal fun restoreSharedBinReservation(reservation: ClusterBinReservation) {
+        if (!Settings.clusterEnabled) return
+        ClusterBinCoordinator.restoreReservation(reservation)
+    }
+
+    internal fun claimPendingSharedBinReservations(playerId: UUID, callback: (List<ClusterBinReservation>?) -> Unit) {
+        if (!isActive()) {
+            callback(null)
+            return
+        }
+        ClusterBinCoordinator.claimPendingReservations(playerId, callback)
+    }
+
     fun completeSynchronizedScan(clearedItems: Int, clearedEntities: Int, timeCostMillis: Long) {
         val runId = activeScanRunId.getAndSet(null) ?: return
         val result = "items=$clearedItems;entities=$clearedEntities;time=$timeCostMillis"
@@ -175,16 +203,24 @@ object ClusterManager {
         }
     }
 
-    internal fun submitStorage(operation: (ClusterStorage, String) -> Unit): Boolean {
+    internal fun submitStorage(
+        onDropped: (() -> Unit)? = null,
+        operation: (ClusterStorage, String) -> Unit
+    ): Boolean {
         val worker = executor ?: return false
         val activeStorage = storage ?: return false
         if (!isActive()) return false
+        val expectedGen = generation.get()
         return try {
             worker.execute {
+                if (generation.get() != expectedGen) {
+                    runCatching { onDropped?.invoke() }
+                    return@execute
+                }
                 try {
                     operation(activeStorage, Settings.clusterId)
                 } catch (error: Throwable) {
-                    handleIoFailure(error)
+                    handleIoFailure(expectedGen, error)
                 }
             }
             true
@@ -227,10 +263,11 @@ object ClusterManager {
             return
         }
 
+        generation.incrementAndGet()
         storageScope = nextStorageScope
         storage = createStorage()
         executor = Executors.newSingleThreadScheduledExecutor { runnable ->
-            Thread(runnable, "Cyuclear-Cluster").apply { isDaemon = true }
+            Thread(runnable, "CyuClear-Cluster").apply { isDaemon = true }
         }.also { worker ->
             updateStatus(
                 ClusterConnectionState.CONNECTING,
@@ -266,10 +303,12 @@ object ClusterManager {
     }
 
     private fun pulseSafely() {
+        val expectedGen = generation.get()
         try {
+            if (generation.get() != expectedGen) return
             pulse()
         } catch (error: Throwable) {
-            handleIoFailure(error)
+            handleIoFailure(expectedGen, error)
         }
     }
 
@@ -278,7 +317,8 @@ object ClusterManager {
         val memberTimeoutMillis = Settings.clusterMemberTimeoutSeconds * 1000L
         val identityTimeoutMillis = maxOf(memberTimeoutMillis * 3L, 30000L)
         val startedAt = System.nanoTime()
-        val result = storage!!.pulse(
+        val activeStorage = storage ?: return
+        val result = activeStorage.pulse(
             ClusterPulseRequest(
                 clusterId = Settings.clusterId,
                 serverId = Settings.clusterServerId,
@@ -335,7 +375,11 @@ object ClusterManager {
         }
         if (!wasActive) {
             CyuScheduler.runTask(Cyuclear.instance, Runnable {
-                Bukkit.getOnlinePlayers().forEach(VoidBinManager::recoverPendingClaims)
+                for (player in Bukkit.getOnlinePlayers()) {
+                    CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
+                        VoidBinManager.recoverPendingClaims(player)
+                    })
+                }
             })
         }
     }
@@ -348,7 +392,7 @@ object ClusterManager {
         updateStatus(ClusterConnectionState.REJECTED, "身份不匹配，本服：$localText；集群：$remoteText", identity, 0, elapsedMillis(startedAt))
         if (lastIdentityWarning != warningKey) {
             lastIdentityWarning = warningKey
-            Cyuclear.instance.logger.severe("拒绝加入 Cyuclear 集群。")
+            Cyuclear.instance.logger.severe("拒绝加入 CyuClear 集群")
             Cyuclear.instance.logger.severe("本服身份：$localText")
             Cyuclear.instance.logger.severe("集群身份：$remoteText")
         }
@@ -386,7 +430,8 @@ object ClusterManager {
         }
     }
 
-    private fun handleIoFailure(error: Throwable) {
+    private fun handleIoFailure(expectedGen: Long, error: Throwable) {
+        if (generation.get() != expectedGen) return
         storage?.invalidate()
         cleanupCycle.set(null)
         val message = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
@@ -473,10 +518,18 @@ object ClusterManager {
 
     @Synchronized
     private fun stopInternal(state: ClusterConnectionState, message: String, clearBinState: Boolean) {
+        generation.incrementAndGet()
         executor?.shutdownNow()
         executor = null
-        storage?.close()
+        val closingStorage = storage
         storage = null
+        if (closingStorage != null) {
+            if (Cyuclear.instance.isEnabled) {
+                Thread({ runCatching { closingStorage.close() } }, "cyuclear-cluster-close").apply { isDaemon = true }.start()
+            } else {
+                runCatching { closingStorage.close() }
+            }
+        }
         cleanupCycle.set(null)
         activeScanRunId.set(null)
         if (clearBinState) ClusterBinCoordinator.reset()

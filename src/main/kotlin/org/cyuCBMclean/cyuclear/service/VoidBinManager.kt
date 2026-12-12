@@ -26,12 +26,15 @@ object VoidBinManager {
 
     private data class AggregatedRecovery(var amount: Int, val encodedItem: String?)
 
+    private const val CLAIM_LOCK_TIMEOUT_MILLIS = 30_000L
+
     private val storage = ConcurrentHashMap<ItemStack, Int>()
     private val manualItemKeys = ConcurrentHashMap.newKeySet<ItemStack>()
     private val claimCooldownUntil = ConcurrentHashMap<UUID, Long>()
-    private val claimsInFlight = ConcurrentHashMap.newKeySet<UUID>()
+    private val claimsInFlight = ConcurrentHashMap<UUID, Long>()
     private val menuRefreshQueued = AtomicBoolean(false)
     private val lastIntegrityWarningAt = AtomicLong(0L)
+    private val cycleVersion = AtomicLong(0L)
 
     @Volatile
     private var viewController: VoidBinViewController? = null
@@ -124,13 +127,13 @@ object VoidBinManager {
             if (existing == null) {
                 aggregated[key] = AggregatedRecovery(amount, recovery.encodedItem)
             } else {
-                existing.amount += amount
+                existing.amount = safeAdd(existing.amount, amount)
             }
         }
 
         val cycleId = sharedCycleId.ifBlank { ClusterManager.currentSharedBinCycleId() }
         for ((item, recovery) in aggregated) {
-            storage.merge(item, recovery.amount) { old, added -> old + added }
+            storage.merge(item, recovery.amount) { old, added -> safeAdd(old, added) }
             if (cycleId.isNotBlank() && Settings.clusterEnabled) {
                 ClusterManager.queueSharedBinItem(cycleId, item, recovery.amount, recovery.encodedItem)
             }
@@ -148,10 +151,16 @@ object VoidBinManager {
             val remain = currentAmount - taken
             if (remain <= 0) null else remain
         }
-        if (!storage.containsKey(key)) manualItemKeys.remove(key)
+        synchronized(manualItemKeys) {
+            if (!storage.containsKey(key)) {
+                manualItemKeys.removeIf { it.isSimilar(key) }
+            }
+        }
         if (taken > 0) queueMenuRefresh()
         return taken
     }
+
+    fun currentCycleVersion(): Long = cycleVersion.get()
 
     internal fun takeAmountAsync(player: Player, item: ItemStack, amount: Int, callback: (ClusterBinReservation) -> Unit) {
         if (Settings.clusterEnabled) {
@@ -166,29 +175,64 @@ object VoidBinManager {
         ClusterManager.completeSharedBinReservation(reservation)
     }
 
-    internal fun releaseClaim(reservation: ClusterBinReservation, item: ItemStack) {
+    internal fun completeClaimAtomic(reservation: ClusterBinReservation, callback: (Boolean) -> Unit) {
+        if (reservation.amount <= 0 || !Settings.clusterEnabled) {
+            callback(true)
+            return
+        }
+        ClusterManager.completeSharedBinReservationAtomic(reservation, callback)
+    }
+
+    internal fun releaseClaim(reservation: ClusterBinReservation, item: ItemStack, expectedCycleVersion: Long = cycleVersion.get()) {
         if (reservation.amount <= 0) return
         if (Settings.clusterEnabled) {
             ClusterManager.releaseSharedBinReservation(reservation)
         } else {
+            if (cycleVersion.get() != expectedCycleVersion) return
             val key = normalized(item)
-            storage.merge(key, reservation.amount) { old, added -> old + added }
+            storage.merge(key, reservation.amount) { old, added -> safeAdd(old, added) }
             queueMenuRefresh()
         }
     }
 
+    fun giveItemSafely(player: Player, baseItem: ItemStack, amount: Int): Boolean {
+        val maxStack = baseItem.maxStackSize.coerceAtLeast(1)
+        var remaining = amount.coerceAtLeast(0)
+        var allInInventory = true
+        while (remaining > 0) {
+            val giveCount = minOf(remaining, maxStack)
+            val stack = baseItem.clone()
+            stack.amount = giveCount
+            val leftover = player.inventory.addItem(stack)
+            if (leftover.isNotEmpty()) {
+                allInInventory = false
+                leftover.forEach { (_, drop) -> player.world.dropItem(player.location, drop) }
+            }
+            remaining -= giveCount
+        }
+        return allInInventory
+    }
+
     fun recoverPendingClaims(player: Player) {
-        if (!Settings.clusterEnabled || !ClusterManager.isActive() || !claimsInFlight.add(player.uniqueId)) return
-        ClusterManager.findSharedBinReservations(player.uniqueId) { reservations ->
+        if (!Settings.clusterEnabled || !ClusterManager.isActive() || !acquireClaimLock(player.uniqueId)) return
+        ClusterManager.claimPendingSharedBinReservations(player.uniqueId) { reservations ->
             if (reservations == null || reservations.isEmpty()) {
                 claimsInFlight.remove(player.uniqueId)
-                return@findSharedBinReservations
+                return@claimPendingSharedBinReservations
             }
             CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
                 try {
-                    if (!player.isOnline) return@Runnable
+                    if (!player.isOnline) {
+                        requeueReservations(reservations)
+                        return@Runnable
+                    }
                     var recoveredAmount = 0
-                    for (reservation in reservations) {
+                    for (index in reservations.indices) {
+                        if (!player.isOnline) {
+                            requeueReservations(reservations.subList(index, reservations.size))
+                            break
+                        }
+                        val reservation = reservations[index]
                         val decoded = runCatching { ItemStackCodec.decode(reservation.encodedItem) }
                         if (decoded.isFailure) {
                             Cyuclear.instance.logger.warning(
@@ -197,25 +241,37 @@ object VoidBinManager {
                             continue
                         }
                         val item = decoded.getOrThrow()
-                        item.amount = reservation.amount
-                        val leftover = player.inventory.addItem(item)
-                        leftover.forEach { (_, remaining) -> player.world.dropItem(player.location, remaining) }
+                        giveItemSafely(player, item, reservation.amount)
                         recoveredAmount += reservation.amount
-                        completeClaim(reservation)
                     }
-                    if (recoveredAmount > 0) {
+                    if (recoveredAmount > 0 && player.isOnline) {
                         player.sendMessage(Language.get("bin-claim-recovered", "amount" to recoveredAmount.toString()))
                     }
                 } finally {
                     claimsInFlight.remove(player.uniqueId)
                 }
             }, Runnable {
+                requeueReservations(reservations)
                 claimsInFlight.remove(player.uniqueId)
             })
         }
     }
 
-    fun beginClaim(player: Player): Boolean = claimsInFlight.add(player.uniqueId)
+    fun beginClaim(player: Player): Boolean = acquireClaimLock(player.uniqueId)
+
+    private fun acquireClaimLock(playerId: UUID): Boolean {
+        val now = System.currentTimeMillis()
+        var acquired = false
+        claimsInFlight.compute(playerId) { _, existing ->
+            if (existing == null || now - existing >= CLAIM_LOCK_TIMEOUT_MILLIS) {
+                acquired = true
+                now
+            } else {
+                existing
+            }
+        }
+        return acquired
+    }
 
     fun finishClaim(player: Player) {
         claimsInFlight.remove(player.uniqueId)
@@ -255,41 +311,53 @@ object VoidBinManager {
     }
 
     fun openWindow(durationSeconds: Int) {
-        if (durationSeconds <= 0) {
+        if (!Settings.binAlwaysOpen && durationSeconds <= 0) {
             clear()
             return
         }
+        val effectiveDuration = if (Settings.binAlwaysOpen) -1 else durationSeconds
         if (Settings.clusterEnabled) {
             val cycleId = sharedCycleId
             if (cycleId.isBlank()) {
                 clearLocalStorage(closeMenus = true)
                 return
             }
-            activeDurationSeconds = durationSeconds
-            expireTime = System.currentTimeMillis() + durationSeconds * 1000L
-            ClusterManager.openSharedBin(cycleId, durationSeconds)
+            activeDurationSeconds = durationSeconds.coerceAtLeast(0)
+            expireTime = if (effectiveDuration < 0) -1L else System.currentTimeMillis() + effectiveDuration * 1000L
+            ClusterManager.openSharedBin(cycleId, effectiveDuration)
             return
         }
 
-        activeDurationSeconds = durationSeconds
-        expireTime = System.currentTimeMillis() + durationSeconds * 1000L
+        activeDurationSeconds = durationSeconds.coerceAtLeast(0)
+        expireTime = if (effectiveDuration < 0) -1L else System.currentTimeMillis() + effectiveDuration * 1000L
     }
 
     fun applyClusterExpiry(expireAtMillis: Long, durationSeconds: Int) {
-        if (!Settings.clusterEnabled || expireAtMillis <= 0L) return
+        if (!Settings.clusterEnabled || expireAtMillis == 0L) return
         expireTime = expireAtMillis
-        activeDurationSeconds = maxOf(activeDurationSeconds, durationSeconds.coerceAtLeast(0))
+        if (expireAtMillis > 0L) {
+            activeDurationSeconds = maxOf(activeDurationSeconds, durationSeconds.coerceAtLeast(0))
+        }
     }
 
     fun replaceClusterSnapshot(snapshot: Map<ItemStack, Int>, expireAtMillis: Long) {
         if (!Settings.clusterEnabled) return
-        storage.clear()
-        manualItemKeys.clear()
+        val nextKeys = HashSet<ItemStack>(snapshot.size)
         for ((item, amount) in snapshot) {
-            if (amount > 0) storage[normalized(item)] = amount
+            if (amount > 0) {
+                val key = normalized(item)
+                nextKeys.add(key)
+                storage[key] = amount
+            }
         }
-        expireTime = expireAtMillis.coerceAtLeast(0L)
-        activeDurationSeconds = maxOf(activeDurationSeconds, getRemainingSeconds())
+        storage.keys.retainAll(nextKeys)
+        synchronized(manualItemKeys) {
+            manualItemKeys.clear()
+        }
+        expireTime = if (expireAtMillis < 0L) -1L else expireAtMillis
+        if (expireTime > 0L) {
+            activeDurationSeconds = maxOf(activeDurationSeconds, getRemainingSeconds())
+        }
         if (expireTime == 0L) {
             BinNoticeManager.clearBossBar()
             closeOpenMenus()
@@ -304,7 +372,7 @@ object VoidBinManager {
     }
 
     fun getRemainingSeconds(now: Long = System.currentTimeMillis()): Int {
-        if (expireTime == 0L) return 0
+        if (expireTime <= 0L) return 0
         return ((expireTime - now + 999L) / 1000L).toInt().coerceAtLeast(0)
     }
 
@@ -334,16 +402,52 @@ object VoidBinManager {
         clearLocalStorage(closeMenus = true)
     }
 
-    private fun clearLocalStorage(closeMenus: Boolean) {
-        DepositBufferManager.returnAll("bin reset")
+    fun onPlayerQuit(playerId: UUID, now: Long = System.currentTimeMillis()) {
+        val until = claimCooldownUntil[playerId]
+        if (until != null && until <= now) {
+            claimCooldownUntil.remove(playerId, until)
+        }
+        if (claimCooldownUntil.size > 1024) {
+            claimCooldownUntil.entries.removeIf { it.value <= now }
+        }
+    }
+
+    fun shutdown() {
+        cycleVersion.incrementAndGet()
+        sharedCycleId = ""
         storage.clear()
-        manualItemKeys.clear()
+        synchronized(manualItemKeys) {
+            manualItemKeys.clear()
+        }
+        claimCooldownUntil.clear()
+        claimsInFlight.clear()
         expireTime = 0L
         activeDurationSeconds = 0
-        claimsInFlight.clear()
+    }
+
+    private fun clearLocalStorage(closeMenus: Boolean) {
+        cycleVersion.incrementAndGet()
+        DepositBufferManager.returnAll("bin reset")
+        storage.clear()
+        synchronized(manualItemKeys) {
+            manualItemKeys.clear()
+        }
+        expireTime = 0L
+        activeDurationSeconds = 0
         BinNoticeManager.clearBossBar()
         if (closeMenus) closeOpenMenus()
     }
+
+    private fun requeueReservations(reservations: List<ClusterBinReservation>) {
+        for (reservation in reservations) {
+            if (reservation.cycleId.isNotBlank() && reservation.amount > 0) {
+                ClusterManager.restoreSharedBinReservation(reservation)
+            }
+        }
+    }
+
+    private fun safeAdd(first: Int, second: Int): Int =
+        (first.toLong() + second.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     private fun closeOpenMenus() {
         val controller = viewController ?: return
@@ -375,10 +479,14 @@ object VoidBinManager {
     }
 
     private fun queueMenuRefresh() {
+        val controller = viewController ?: return
+        if (!controller.hasOpenMenus()) return
         if (!menuRefreshQueued.compareAndSet(false, true)) return
         CyuScheduler.runTask(Cyuclear.instance, Runnable {
             menuRefreshQueued.set(false)
-            viewController?.refreshOpenMenus(createMenuSnapshot())
+            if (controller.hasOpenMenus()) {
+                controller.refreshOpenMenus(createMenuSnapshot())
+            }
         })
     }
 }

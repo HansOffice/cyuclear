@@ -176,9 +176,9 @@ targets:
           #   min: { x: 0, y: -64, z: 0 }
           #   max: { x: 100, y: 320, z: 100 }
 
-    # 智能启发式免死保护
+    # 智能保护（村民交易、工位、刷铁机与动力矿车）
     heuristics:
-      # 是否开启智能启发式免死保护总开关 (默认开启)
+      # 是否开启智能免死保护总开关 (默认开启)
       enabled: true
       # 交易成熟村民保护：玩家交易过或有交易经验的村民免于被清
       traded-villager: true
@@ -188,7 +188,7 @@ targets:
       iron-farm-villager: true
       # 动力运输载具保护：位于激活动力铁轨或探测铁轨上的运输矿车免于被清
       powered-vehicle: true
-      # 启发式判定缓存有效时长 (秒)
+      # 智能保护判定缓存有效时长 (秒)
       cache-seconds: 60
 
     # 按实体名称过滤
@@ -258,13 +258,95 @@ hooks:
     # 是否从 Panic 紧急清理中排除家具
     exclude-from-panic-count: true
 
-  # 宝可梦模组联动 (Cobblemon / Pixelmon)
+  # 宝可梦与方块宝可梦联动 (Cobblemon / Pixelmon)
   pokemon:
-    # 是否开启宝可梦实体与属性识别
-    enabled: false
+    # auto: 检测到 Cobblemon 或 Pixelmon 自动启用，原版服零开销自动关闭
+    enabled: auto
+    # 一键防误清开关（无需手写 pokemon: 规则）
+    protect:
+      # 玩家放出的宝可梦
+      player-owned: true
+      # 正在对战中的宝可梦
+      battling: true
+      # 牧场放养中的宝可梦
+      pasture: true
+      # 扔出或捕捉中的精灵球
+      pokeball: true
+      # 训练师、商店与雕像 NPC
+      npc: true
+      # 闪光宝可梦
+      shiny: true
+      # 神兽、幻兽、究极异兽与悖谬
+      legendary: true
+      # Boss、霸主与头目
+      boss: true
+    # 是否从单区块实体数量限制中排除
+    exclude-from-chunk-limit: true
+    # 是否从全服过载紧急清理统计中排除
+    exclude-from-panic-count: true
 
-# 数量密度限制与熔断
+  # 通用模组实体兼容 (Forge / NeoForge / Fabric 混合端)
+  mods:
+    # auto: 检测到混合模组端自动启用，纯原版服自动跳过
+    enabled: auto
+    # 是否默认保护无法识别类型的未知模组实体
+    protect-unknown-entities: false
+    # 按模组 ID 整组保护（填入 modid 即可免清该模组全部实体）
+    protected-namespaces:
+      - "create"
+    # 按具体模组实体 ID 精细保护（支持 通配: / 正则:）
+    protected-entities:
+      # - "通配:iceandfire:*dragon"
+      # - "touhou_little_maid:maid"
+    # 是否从单区块实体数量限制中排除
+    exclude-from-chunk-limit: false
+    # 是否从全服过载紧急清理统计中排除
+    exclude-from-panic-count: false
+
+# 数量密度限制与紧急保护
 limits:
+  # 单方块载具堆叠上限清理（防止同格堆叠大量矿车或船挤压卡服）
+  vehicle-stack:
+    # 是否开启单方块载具上限控制
+    enabled: true
+    # 单个方块内最多允许堆叠的矿车数量（填 0 为不限制）
+    max-minecarts-per-block: 4
+    # 单个方块内最多允许堆叠的船与竹筏数量（填 0 为不限制）
+    max-boats-per-block: 3
+    # 创建矿车或船时超出上限是否直接拦截
+    block-create: true
+    # 矿车或船滑入同一方块导致超限时是否自动清理多余载具
+    clean-on-move: true
+    # 定时清理扫描区块时是否一并清理同格超限载具
+    clean-on-scan: true
+    # 是否优先保护坐有玩家或生物的载具
+    protect-with-passengers: true
+    # 是否优先保护装有物品的箱子矿车、漏斗矿车与运输船
+    protect-non-empty-containers: true
+    # 是否优先保护带自定义名称的载具
+    protect-named: true
+  # 单方块生物挤压上限（治理刷怪塔或养殖坑同格挤爆）
+  mob-stack:
+    # 是否开启单方块生物挤压清理（默认关闭，按需开启）
+    enabled: false
+    # 单个方块内最多允许保留的普通生物数量（填 0 为不限制）
+    max-per-block: 12
+    # 是否仅统计同种生物（true 为同种合并，false 为所有普通生物合算）
+    same-type-only: true
+    # 生怪时若该格已达上限是否直接拦截
+    block-spawn: false
+    # 定时清理扫描区块时是否一并清理同格超限生物
+    clean-on-scan: true
+  # 同格经验球自动合并（不丢经验，只减少实体数量）
+  xp-merge:
+    # 是否开启经验球合并
+    enabled: true
+    # 同格至少达到多少颗经验球才触发合并
+    min-orbs-to-merge: 4
+    # 定时清理扫描区块时顺手合并
+    merge-on-scan: true
+    # 合并后单颗经验球允许的最大经验值
+    max-orb-value: 32767
   # 单区块堆积限制
   chunk:
     # 掉落物数量限制
@@ -302,7 +384,7 @@ limits:
     notice-cooldown-seconds: 60
     # 实体数量计数缓存有效时长 (毫秒)
     count-cache-millis: 250
-    # 熔断冷却锁定时长 (毫秒)
+    # 紧急拦截冷却锁定时长 (毫秒)
     overload-cache-millis: 2000
     # 热点区块追踪分析
     hotspot:
@@ -335,7 +417,7 @@ limits:
         - "minecraft:spectral_arrow"
         - "minecraft:trident"
 
-  # 全服 TPS 紧急暴跌过载熔断保护
+  # 全服 TPS 紧急暴跌过载保护
   panic:
     # 是否开启全服应急保护
     enabled: false
@@ -345,3 +427,17 @@ limits:
     max-global-entities: 5000
     # 每个世界的全局实体普查间隔 (秒)
     check-interval-seconds: 15
+    # TPS / MSPT 联动应急触发（Paper / Purpur 支持，Folia 与纯 Spigot 自动跳过）
+    tps-trigger:
+      # 是否开启低 TPS 或高 MSPT 联动应急清理
+      enabled: false
+      # 1 分钟 TPS 低于该值视为卡顿
+      min-tps: 17.5
+      # 平均单 tick 耗时高于该毫秒数视为卡顿（填 0 关闭）
+      max-mspt: 55.0
+      # 连续卡顿满多少秒后才触发清理
+      sustain-seconds: 15
+      # 是否优先只清理当前最热的热点区块（无热点时回退全服）
+      hotspots-only: true
+      # 两次 TPS 应急触发之间的冷却时间 (秒)
+      cooldown-seconds: 60

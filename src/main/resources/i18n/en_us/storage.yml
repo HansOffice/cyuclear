@@ -1,0 +1,57 @@
+# CyuClear cross-server sync and shared storage configuration
+# Shares void bin contents and cleanup cycles across multiple servers via Redis or MySQL
+# Keep enabled: false on single-server setups; run /cc reload after editing
+
+cluster:
+  # Enable cross-server data synchronization
+  enabled: false
+  # Cluster identifier; all servers in the same network must share the same id
+  id: "default"
+  # Unique node id for this server; must be unique within the cluster
+  server-id: ""
+  # Heartbeat and online status reporting interval (seconds)
+  heartbeat-seconds: 1
+  # Timeout before marking another server offline (seconds)
+  member-timeout-seconds: 20
+  # Storage backend: redis (recommended, ultra-low latency) / mysql (requires 8.0+)
+  storage: "redis"
+
+  # Redis connection settings
+  redis:
+    # Redis server IP or hostname
+    host: "127.0.0.1"
+    # Redis port
+    port: 6379
+    # Redis ACL username (leave blank if unused)
+    username: ""
+    # Redis password (leave blank if unused)
+    password: ""
+    # Redis database index (default 0)
+    database: 0
+    # Enable SSL encrypted connection
+    ssl: false
+    # TCP connect timeout (milliseconds)
+    connect-timeout-millis: 3000
+    # Network read/write socket timeout (milliseconds)
+    socket-timeout-millis: 3000
+
+  # MySQL connection settings
+  mysql:
+    # Database host IP or hostname
+    host: "127.0.0.1"
+    # Database port
+    port: 3306
+    # Database name
+    database: "minecraft"
+    # Database login username
+    username: "root"
+    # Database login password
+    password: ""
+    # Enable SSL encrypted connection
+    ssl: false
+    # Connection establishment timeout (milliseconds)
+    connect-timeout-millis: 3000
+    # Query read/write socket timeout (milliseconds)
+    socket-timeout-millis: 3000
+    # Table name prefix (letters, digits, and underscores only)
+    table-prefix: "cyuclear_"

@@ -1,0 +1,65 @@
+# CyuClear 菜单配置（menus/ 主说明，完整占位符与高级动作见用户文档）
+#
+# 常用字段
+#   title              - 菜单标题，支持颜色与占位符
+#   layout             - 字符布局，每行必须刚好 9 格，最多 6 行（* 为空位或列表内容格）
+#   items              - 按钮配置（键名为单个字符，未配按钮的字符为空位）
+#   material           - 材质名（配 fallback-material 兜底，hide-flags: all 隐藏属性行）
+#   show-when          - 条件显示（如 has-prev / has-next，不满足自动补边框）
+#   name / lore        - 按钮名称与介绍文本
+#
+# 颜色写法
+#   &#RRGGBB / <#RRGGBB>  - Hex 颜色
+#   &a &l / <aqua>        - 传统色码与颜色名标签
+#   <gradient:#A:#B:#C>   - 渐变字（结尾加 </gradient>）
+#
+# 常用点击动作
+#   [close] / [refresh]        - 关闭菜单 / 刷新当前菜单
+#   [open] <菜单名>            - 打开指定子菜单
+#   [prev-page] / [next-page]  - 列表翻页
+#   [player] / [console] <指令> - 以玩家或后台身份执行指令
+#   [message] / [sound]        - 发聊天提示 / 播放原版音效
+
+title: "<gradient:#58C7FF:#7DE2B8><bold>CyuClear</bold></gradient> <dark_gray>|</dark_gray> <gray>清理规则</gray>"
+layout:
+  - "#########"
+  - "#*I*E*R*#"
+  - "#*******#"
+  - "####X####"
+items:
+  "#":
+    material: LIGHT_BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: " "
+  "I":
+    material: CHEST
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l掉落物清理规则"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "E":
+    material: ZOMBIE_HEAD
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l实体清理规则"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "R":
+    material: REDSTONE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#38BDF8&l实时生成拦截规则"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "X":
+    material: RED_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&l关闭"
+    lore:
+      - "&#8A96A8关闭当前菜单"
+    actions:
+      - "[sound] BLOCK_CHEST_CLOSE"
+      - "[close]"

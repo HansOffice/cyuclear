@@ -20,16 +20,17 @@ object PanicEntityCounter {
         val limit = budget.coerceAtLeast(1)
         val estimate = world.entityCount
         val filtered = (Settings.entityMythicEnabled && Settings.mythicExcludeFromPanicCount) ||
-            (Settings.entityCraftEngineEnabled && Settings.craftEngineExcludeFromPanicCount)
+            (Settings.entityCraftEngineEnabled && Settings.craftEngineExcludeFromPanicCount) ||
+            (Settings.entityPokemonActive && Settings.pokemonExcludeFromPanicCount) ||
+            (Settings.entityModsActive && Settings.modExcludeFromPanicCount)
         if (estimate <= 0 || !filtered || estimate < limit) {
             callback(estimate.coerceAtLeast(0))
             return NoopPanicCountHandle
         }
 
         val chunkQueue = ArrayDeque<ChunkRef>()
-        val excludeMythic = Settings.entityMythicEnabled && Settings.mythicExcludeFromPanicCount
         for (chunk in world.loadedChunks) {
-            chunkQueue.addLast(ChunkRef(world, chunk.x, chunk.z, excludeMythic))
+            chunkQueue.addLast(ChunkRef(world, chunk.x, chunk.z, filtered))
         }
 
         if (chunkQueue.isEmpty()) {
@@ -64,7 +65,7 @@ object PanicEntityCounter {
         val scheduledTask = Bukkit.getGlobalRegionScheduler().runAtFixedRate(
             Cyuclear.instance,
             Consumer<ScheduledTask> { task ->
-                if (cancelled.get()) {
+                if (cancelled.get() || finishQueued.get()) {
                     task.cancel()
                     return@Consumer
                 }
@@ -74,8 +75,8 @@ object PanicEntityCounter {
 
                 while (remaining.get() > 0 && total.get() < limit && dispatchedThisTick < maxDispatch && active.get() < maxActive) {
                     val ref = chunkQueue.removeFirst()
-                    remaining.decrementAndGet()
                     active.incrementAndGet()
+                    remaining.decrementAndGet()
                     dispatchedThisTick++
 
                     try {
@@ -110,6 +111,9 @@ object PanicEntityCounter {
             1L
         )
         pumpTask.set(scheduledTask)
+        if (cancelled.get() || finishQueued.get()) {
+            pumpTask.getAndSet(null)?.cancel()
+        }
 
         return object : PanicCountHandle {
             override fun cancel() {
@@ -123,12 +127,12 @@ object PanicEntityCounter {
     private fun countChunk(ref: ChunkRef, limit: Int): Int {
         if (!ref.world.isChunkLoaded(ref.x, ref.z)) return 0
 
-        return countChunk(ref.world.getChunkAt(ref.x, ref.z), ref.excludeMythic, limit)
+        return countChunk(ref.world.getChunkAt(ref.x, ref.z), ref.filtered, limit)
     }
 
-    private fun countChunk(chunk: Chunk, excludeMythic: Boolean, limit: Int): Int {
+    private fun countChunk(chunk: Chunk, filtered: Boolean, limit: Int): Int {
         if (!chunk.isLoaded || limit <= 0) return 0
-        if (!excludeMythic) return minOf(chunk.entities.size, limit)
+        if (!filtered) return minOf(chunk.entities.size, limit)
 
         var count = 0
         for (entity in chunk.entities) {
@@ -141,10 +145,8 @@ object PanicEntityCounter {
     }
 
     private fun shouldCount(entity: Entity): Boolean {
-        return !Settings.entityMythicEnabled ||
-            !Settings.mythicExcludeFromPanicCount ||
-            !EntityUtils.shouldIgnoreForPanicCount(entity)
+        return !EntityUtils.shouldIgnoreForPanicCount(entity)
     }
 
-    private data class ChunkRef(val world: World, val x: Int, val z: Int, val excludeMythic: Boolean)
+    private data class ChunkRef(val world: World, val x: Int, val z: Int, val filtered: Boolean)
 }

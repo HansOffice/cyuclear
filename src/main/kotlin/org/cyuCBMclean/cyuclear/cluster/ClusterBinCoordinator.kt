@@ -11,6 +11,7 @@ import java.util.UUID
 
 internal object ClusterBinCoordinator {
     private const val MAX_FLUSH_ITEMS = 1000
+    private const val MAX_BATCH_NULL_RETRIES = 3
     private const val DATA_TTL_MILLIS = 86400000L
 
     private data class PendingAdd(
@@ -20,14 +21,26 @@ internal object ClusterBinCoordinator {
         val encodedItem: String?
     )
 
+    private data class PendingBatch(
+        val cycleId: String,
+        val batchId: String,
+        val items: Map<String, Int>,
+        var attempts: Int = 0
+    )
+
     private val pendingAdds = ConcurrentLinkedQueue<PendingAdd>()
     private val pendingCompletions = ConcurrentLinkedQueue<ClusterBinReservation>()
+    private val pendingRestores = ConcurrentLinkedQueue<ClusterBinReservation>()
     private val pendingReleases = ConcurrentLinkedQueue<ClusterBinReservation>()
     private val loadedRevision = AtomicLong(-1L)
     private val pendingOpenUntil = AtomicLong(0L)
     private val pendingOpenCycleId = AtomicReference("")
     private val pendingBeginCycleId = AtomicReference("")
-    private val encodedByItem = ConcurrentHashMap<ItemStack, String>()
+
+    @Volatile
+    private var encodedByItem: Map<ItemStack, String> = emptyMap()
+    @Volatile
+    private var inFlightBatch: PendingBatch? = null
 
     @Volatile
     private var currentCycleId: String = ""
@@ -35,11 +48,15 @@ internal object ClusterBinCoordinator {
     private var currentExpireAt: Long = 0L
     @Volatile
     private var loadedCycleId: String = ""
+    private val cycleEpoch = AtomicLong(0L)
 
     fun reset() {
+        cycleEpoch.incrementAndGet()
         pendingAdds.clear()
         pendingCompletions.clear()
+        pendingRestores.clear()
         pendingReleases.clear()
+        inFlightBatch = null
         pendingOpenUntil.set(0L)
         pendingOpenCycleId.set("")
         pendingBeginCycleId.set("")
@@ -47,19 +64,20 @@ internal object ClusterBinCoordinator {
         currentExpireAt = 0L
         loadedCycleId = ""
         loadedRevision.set(-1L)
-        encodedByItem.clear()
+        encodedByItem = emptyMap()
     }
 
     fun currentCycleId(): String = currentCycleId
 
     fun beginCycle(cycleId: String) {
+        cycleEpoch.incrementAndGet()
         val previousCycleId = currentCycleId
         currentCycleId = cycleId
         pendingBeginCycleId.set(cycleId)
         currentExpireAt = 0L
         loadedCycleId = ""
         loadedRevision.set(-1L)
-        encodedByItem.clear()
+        encodedByItem = emptyMap()
         if (previousCycleId != cycleId && pendingOpenCycleId.get() != cycleId) {
             pendingOpenCycleId.set("")
             pendingOpenUntil.set(0L)
@@ -82,10 +100,16 @@ internal object ClusterBinCoordinator {
     }
 
     fun openWindow(cycleId: String, durationSeconds: Int) {
-        if (cycleId.isBlank() || durationSeconds <= 0) return
-        val requestedUntil = System.currentTimeMillis() + durationSeconds * 1000L
-        pendingOpenCycleId.set(cycleId)
-        pendingOpenUntil.updateAndGet { current -> maxOf(current, requestedUntil) }
+        if (cycleId.isBlank()) return
+        if (durationSeconds < 0) {
+            pendingOpenCycleId.set(cycleId)
+            pendingOpenUntil.set(-1L)
+        } else {
+            if (durationSeconds == 0) return
+            val requestedUntil = System.currentTimeMillis() + durationSeconds * 1000L
+            pendingOpenCycleId.set(cycleId)
+            pendingOpenUntil.updateAndGet { current -> if (current < 0L) -1L else maxOf(current, requestedUntil) }
+        }
         ClusterManager.submitStorage { storage, clusterId ->
             flushPending(storage, clusterId, cycleId)
             openPendingWindow(storage, clusterId, cycleId)
@@ -105,7 +129,7 @@ internal object ClusterBinCoordinator {
             return
         }
         val claimId = UUID.randomUUID().toString()
-        if (!ClusterManager.submitStorage { storage, clusterId ->
+        if (!ClusterManager.submitStorage(onDropped = { callback(unavailableReservation(cycleId, playerId)) }) { storage, clusterId ->
                 try {
                     val result = storage.reserveBinItem(
                         clusterId,
@@ -116,7 +140,7 @@ internal object ClusterBinCoordinator {
                         playerId.toString()
                     )
                     if (result.amount > 0) {
-                        loadedRevision.set(result.revision)
+                        loadedRevision.compareAndSet(result.revision - 1L, result.revision)
                         VoidBinManager.applyClusterClaim(item, result.amount)
                     }
                     callback(result)
@@ -137,6 +161,39 @@ internal object ClusterBinCoordinator {
         }
     }
 
+    fun restoreReservation(reservation: ClusterBinReservation) {
+        if (reservation.amount <= 0 || reservation.claimId.isBlank() || reservation.cycleId.isBlank() || reservation.playerId.isBlank() || reservation.encodedItem.isBlank()) {
+            return
+        }
+        pendingRestores.add(reservation)
+        ClusterManager.submitStorage { storage, clusterId ->
+            flushPendingRestores(storage, clusterId)
+        }
+    }
+
+    fun completeAtomic(reservation: ClusterBinReservation, callback: (Boolean) -> Unit) {
+        if (reservation.amount <= 0 || reservation.claimId.isBlank()) {
+            callback(false)
+            return
+        }
+        if (!ClusterManager.submitStorage(onDropped = { callback(false) }) { storage, clusterId ->
+                try {
+                    val completed = storage.completeBinReservation(
+                        clusterId,
+                        reservation.cycleId,
+                        reservation.claimId,
+                        reservation.playerId
+                    )
+                    callback(completed)
+                } catch (error: Throwable) {
+                    callback(false)
+                    throw error
+                }
+            }) {
+            callback(false)
+        }
+    }
+
     fun release(reservation: ClusterBinReservation) {
         if (reservation.amount <= 0 || reservation.claimId.isBlank()) return
         pendingReleases.add(reservation)
@@ -146,7 +203,7 @@ internal object ClusterBinCoordinator {
     }
 
     fun findPlayerReservations(playerId: UUID, callback: (List<ClusterBinReservation>?) -> Unit) {
-        if (!ClusterManager.submitStorage { storage, clusterId ->
+        if (!ClusterManager.submitStorage(onDropped = { callback(null) }) { storage, clusterId ->
                 try {
                     callback(storage.findBinReservations(clusterId, playerId.toString()))
                 } catch (error: Throwable) {
@@ -158,8 +215,42 @@ internal object ClusterBinCoordinator {
         }
     }
 
+    fun claimPendingReservations(playerId: UUID, callback: (List<ClusterBinReservation>?) -> Unit) {
+        if (!ClusterManager.submitStorage(onDropped = { callback(null) }) { storage, clusterId ->
+                try {
+                    val reservations = storage.findBinReservations(clusterId, playerId.toString())
+                    val claimed = ArrayList<ClusterBinReservation>(reservations.size)
+                    for (reservation in reservations) {
+                        val decodable = runCatching { ItemStackCodec.decode(reservation.encodedItem) }.isSuccess
+                        if (!decodable) {
+                            Cyuclear.instance.logger.warning(
+                                "跨服垃圾桶预约 ${reservation.claimId} 无法解码，已保留存储记录以防吞物"
+                            )
+                            continue
+                        }
+                        if (storage.completeBinReservation(
+                                clusterId,
+                                reservation.cycleId,
+                                reservation.claimId,
+                                reservation.playerId
+                            )
+                        ) {
+                            claimed.add(reservation)
+                        }
+                    }
+                    callback(claimed)
+                } catch (error: Throwable) {
+                    callback(null)
+                    throw error
+                }
+            }) {
+            callback(null)
+        }
+    }
+
     fun pulse(storage: ClusterStorage, clusterId: String) {
         flushPendingCompletions(storage, clusterId)
+        flushPendingRestores(storage, clusterId)
         flushPendingReleases(storage, clusterId)
         beginPendingCycle(storage, clusterId)
         val preferredCycle = currentCycleId
@@ -167,16 +258,25 @@ internal object ClusterBinCoordinator {
         val pendingOpenCycle = pendingOpenCycleId.get()
         if (pendingOpenCycle.isNotBlank()) openPendingWindow(storage, clusterId, pendingOpenCycle)
 
+        val epochBeforeRead = cycleEpoch.get()
         val state = storage.readBinState(clusterId, withItems = false)
         val cycleId = state.cycleId
         val expireAt = state.expireAtMillis
         val revision = state.revision
+        if (cycleEpoch.get() != epochBeforeRead || pendingBeginCycleId.get().isNotBlank()) {
+            return
+        }
         currentCycleId = cycleId
         currentExpireAt = expireAt
-        val localExpireAt = if (expireAt > 0L) expireAt - (state.storageNowMillis - System.currentTimeMillis()) else 0L
+        val alwaysOpen = expireAt < 0L || org.cyuCBMclean.cyuclear.config.Settings.binAlwaysOpen
+        val localExpireAt = when {
+            expireAt < 0L -> -1L
+            expireAt > 0L -> expireAt - (state.storageNowMillis - System.currentTimeMillis())
+            else -> if (alwaysOpen && cycleId.isNotBlank()) -1L else 0L
+        }
 
-        if (cycleId.isBlank() || (expireAt > 0L && expireAt <= state.storageNowMillis)) {
-            if (loadedCycleId != cycleId || loadedRevision.get() != revision || VoidBinManager.expireTime > 0L) {
+        if (cycleId.isBlank() || (!alwaysOpen && expireAt > 0L && expireAt <= state.storageNowMillis)) {
+            if (loadedCycleId != cycleId || loadedRevision.get() != revision || VoidBinManager.expireTime != 0L) {
                 loadedCycleId = cycleId
                 loadedRevision.set(revision)
                 VoidBinManager.replaceClusterSnapshot(emptyMap(), 0L)
@@ -192,6 +292,7 @@ internal object ClusterBinCoordinator {
         }
 
         val snapshotState = storage.readBinState(clusterId, withItems = true)
+        if (cycleEpoch.get() != epochBeforeRead || pendingBeginCycleId.get().isNotBlank()) return
         if (snapshotState.cycleId != cycleId || snapshotState.revision != revision) return
         val snapshot = LinkedHashMap<ItemStack, Int>()
         val snapshotEncoded = LinkedHashMap<ItemStack, String>()
@@ -199,14 +300,13 @@ internal object ClusterBinCoordinator {
             if (encoded.isNotEmpty() && amount > 0) {
                 runCatching { ItemStackCodec.decode(encoded) }
                     .onSuccess { item ->
-                        snapshot.merge(item, amount) { old, added -> old + added }
+                        snapshot.merge(item, amount) { old, added -> safeAdd(old, added) }
                         snapshotEncoded[item] = encoded
                     }
                     .onFailure { error -> Cyuclear.instance.logger.warning("跳过无法读取的跨服垃圾桶物品：${error.message}") }
             }
         }
-        encodedByItem.clear()
-        encodedByItem.putAll(snapshotEncoded)
+        encodedByItem = snapshotEncoded
         loadedCycleId = cycleId
         loadedRevision.set(revision)
         VoidBinManager.replaceClusterSnapshot(snapshot, localExpireAt)
@@ -221,16 +321,20 @@ internal object ClusterBinCoordinator {
 
     private fun openPendingWindow(storage: ClusterStorage, clusterId: String, cycleId: String) {
         val requestedUntil = pendingOpenUntil.get()
-        if (requestedUntil <= 0L) return
-        val remainingMillis = requestedUntil - System.currentTimeMillis()
-        if (remainingMillis <= 0L) {
-            pendingOpenUntil.compareAndSet(requestedUntil, 0L)
-            pendingOpenCycleId.compareAndSet(cycleId, "")
-            return
+        if (requestedUntil == 0L) return
+        val durationMillis = if (requestedUntil < 0L) {
+            -1L
+        } else {
+            val remainingMillis = requestedUntil - System.currentTimeMillis()
+            if (remainingMillis <= 0L) {
+                pendingOpenUntil.compareAndSet(requestedUntil, 0L)
+                pendingOpenCycleId.compareAndSet(cycleId, "")
+                return
+            }
+            ((remainingMillis + 999L) / 1000L) * 1000L
         }
-        val durationMillis = ((remainingMillis + 999L) / 1000L) * 1000L
         val expireAt = storage.openBinWindow(clusterId, cycleId, durationMillis, DATA_TTL_MILLIS)
-        if (expireAt > 0L) {
+        if (expireAt != 0L) {
             currentExpireAt = expireAt
             pendingOpenUntil.compareAndSet(requestedUntil, 0L)
             pendingOpenCycleId.compareAndSet(cycleId, "")
@@ -238,40 +342,79 @@ internal object ClusterBinCoordinator {
     }
 
     private fun flushPending(storage: ClusterStorage, clusterId: String, cycleId: String) {
-        val drained = ArrayList<PendingAdd>()
-        val deferred = ArrayList<PendingAdd>()
+        val retryBatch = inFlightBatch
+        if (retryBatch != null) {
+            if (retryBatch.cycleId != cycleId) {
+                inFlightBatch = null
+            } else {
+                val applied = storage.addBinItems(clusterId, retryBatch.cycleId, retryBatch.batchId, retryBatch.items, DATA_TTL_MILLIS)
+                if (applied != null) {
+                    inFlightBatch = null
+                } else {
+                    retryBatch.attempts++
+                    if (retryBatch.attempts >= MAX_BATCH_NULL_RETRIES) {
+                        inFlightBatch = null
+                    }
+                    return
+                }
+            }
+        }
+        val retained = ArrayList<PendingAdd>()
         val aggregated = LinkedHashMap<String, Int>()
+        val activeCycle = currentCycleId
+        val pendingBegin = pendingBeginCycleId.get()
         var inspected = 0
         while (inspected < MAX_FLUSH_ITEMS) {
             val pending = pendingAdds.poll() ?: break
             inspected++
             if (pending.cycleId != cycleId) {
-                deferred.add(pending)
+                if (pending.cycleId == activeCycle || (pendingBegin.isNotBlank() && pending.cycleId == pendingBegin)) {
+                    retained.add(pending)
+                }
                 continue
             }
             val encoded = runCatching { pending.encodedItem ?: ItemStackCodec.encode(pending.item) }
                 .onFailure { error -> Cyuclear.instance.logger.warning("跳过无法写入跨服垃圾桶的物品：${error.message}") }
                 .getOrNull()
                 ?: continue
-            drained.add(pending)
-            encodedByItem[pending.item] = encoded
-            aggregated.merge(encoded, pending.amount) { old, added -> old + added }
+            aggregated.merge(encoded, pending.amount) { old, added -> safeAdd(old, added) }
         }
+        val batch = if (aggregated.isEmpty()) null else PendingBatch(cycleId, UUID.randomUUID().toString(), aggregated)
         try {
-            if (aggregated.isEmpty()) return
-            val revision = storage.addBinItems(clusterId, cycleId, aggregated, DATA_TTL_MILLIS)
-            if (revision == null) {
-                drained.forEach(pendingAdds::add)
+            if (batch == null) return
+            inFlightBatch = batch
+            val applied = storage.addBinItems(clusterId, batch.cycleId, batch.batchId, batch.items, DATA_TTL_MILLIS)
+            if (applied != null) {
+                inFlightBatch = null
             } else {
-                loadedRevision.set(revision)
+                batch.attempts++
             }
-        } catch (error: Throwable) {
-            drained.forEach(pendingAdds::add)
-            throw error
         } finally {
-            deferred.forEach(pendingAdds::add)
+            retained.forEach(pendingAdds::add)
         }
     }
+
+    private fun flushPendingRestores(storage: ClusterStorage, clusterId: String) {
+        val drained = ArrayList<ClusterBinReservation>()
+        while (drained.size < MAX_FLUSH_ITEMS) {
+            val reservation = pendingRestores.poll() ?: break
+            drained += reservation
+        }
+        if (drained.isEmpty()) return
+        var index = 0
+        try {
+            while (index < drained.size) {
+                storage.restoreBinReservation(clusterId, drained[index], DATA_TTL_MILLIS)
+                index++
+            }
+        } catch (error: Throwable) {
+            for (i in index until drained.size) pendingRestores.add(drained[i])
+            throw error
+        }
+    }
+
+    private fun safeAdd(first: Int, second: Int): Int =
+        (first.toLong() + second.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     private fun flushPendingCompletions(storage: ClusterStorage, clusterId: String) {
         val drained = ArrayList<ClusterBinReservation>()
@@ -280,12 +423,15 @@ internal object ClusterBinCoordinator {
             drained += reservation
         }
         if (drained.isEmpty()) return
+        var index = 0
         try {
-            for (reservation in drained) {
+            while (index < drained.size) {
+                val reservation = drained[index]
                 storage.completeBinReservation(clusterId, reservation.cycleId, reservation.claimId, reservation.playerId)
+                index++
             }
         } catch (error: Throwable) {
-            drained.forEach(pendingCompletions::add)
+            for (i in index until drained.size) pendingCompletions.add(drained[i])
             throw error
         }
     }
@@ -297,9 +443,11 @@ internal object ClusterBinCoordinator {
             drained += reservation
         }
         if (drained.isEmpty()) return
+        var index = 0
+        var changed = false
         try {
-            var changed = false
-            for (reservation in drained) {
+            while (index < drained.size) {
+                val reservation = drained[index]
                 if (storage.releaseBinReservation(
                         clusterId,
                         reservation.cycleId,
@@ -309,11 +457,13 @@ internal object ClusterBinCoordinator {
                 ) {
                     changed = true
                 }
+                index++
             }
-            if (changed) loadedRevision.set(-1L)
         } catch (error: Throwable) {
-            drained.forEach(pendingReleases::add)
+            for (i in index until drained.size) pendingReleases.add(drained[i])
             throw error
+        } finally {
+            if (changed) loadedRevision.set(-1L)
         }
     }
 

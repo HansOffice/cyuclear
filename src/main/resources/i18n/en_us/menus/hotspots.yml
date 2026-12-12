@@ -1,0 +1,67 @@
+# CyuClear Hotspot Chunks Menu (see menus/main.yml for syntax)
+
+title: "<gradient:#58C7FF:#7DE2B8><bold>CyuClear</bold></gradient> <dark_gray>|</dark_gray> <gray>Hotspot Chunks ({page}/{total})</gray>"
+layout:
+  - "#########"
+  - "#*******#"
+  - "#*******#"
+  - "#*******#"
+  - "#*******#"
+  - "BL##P##NX"
+items:
+  "#":
+    material: LIGHT_BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: " "
+  "B":
+    material: CYAN_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#7DD3FC&l‹ Back"
+    lore:
+      - "&#8A96A8Return to admin menu"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+  "L":
+    material: BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    show-when: has-prev
+    name: "&#7DD3FC&l‹ Prev"
+    lore:
+      - "&#8A96A8Go to previous page"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+      - "[prev-page]"
+  "P":
+    material: MAP
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#D7DEE8Page &#F59E0B{page} &#8A96A8/ &#D7DEE8{pages}"
+    lore:
+      - "&#8A96A8Click to refresh page"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+      - "[refresh]"
+  "N":
+    material: BLUE_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    show-when: has-next
+    name: "&#7DD3FC&lNext ›"
+    lore:
+      - "&#8A96A8Go to next page"
+    actions:
+      - "[sound] UI_BUTTON_CLICK"
+      - "[next-page]"
+  "X":
+    material: RED_STAINED_GLASS_PANE
+    fallback-material: PAPER
+    hide-flags: all
+    name: "&#F87171&lClose"
+    lore:
+      - "&#8A96A8Close current menu"
+    actions:
+      - "[sound] BLOCK_CHEST_CLOSE"
+      - "[close]"

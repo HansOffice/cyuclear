@@ -26,11 +26,13 @@ object CleanupRunMenu : Listener {
         val screen: Screen,
         val runId: String? = null,
         val page: Int = 0,
+        val totalPages: Int = 1,
         val confirmIndex: Int? = null,
         val confirmUntil: Long = 0L
     ) : InventoryHolder {
         lateinit var menuInventory: Inventory
         val indexes = HashMap<Int, Int>()
+        val runIds = HashMap<Int, String>()
         override fun getInventory(): Inventory = menuInventory
     }
 
@@ -38,8 +40,8 @@ object CleanupRunMenu : Listener {
     private lateinit var recoveryTemplate: ConfiguredMenu
 
     fun load() {
-        runsTemplate = ConfiguredMenu.load("menu/runs.yml")
-        recoveryTemplate = ConfiguredMenu.load("menu/recovery.yml")
+        runsTemplate = ConfiguredMenu.load("menus/runs.yml")
+        recoveryTemplate = ConfiguredMenu.load("menus/recovery.yml")
     }
 
     fun openRuns(player: Player, requestedPage: Int) {
@@ -50,14 +52,14 @@ object CleanupRunMenu : Listener {
         val title = runsTemplate.title
             .replace("{page}", (page + 1).toString())
             .replace("{total}", totalPages.toString())
-        val holder = Holder(Screen.RUNS, page = page)
+        val holder = Holder(Screen.RUNS, page = page, totalPages = totalPages)
         val inventory = Bukkit.createInventory(holder, runsTemplate.size, title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, runsTemplate, player)
+        runsTemplate.drawInto(inventory, player, page > 0, page < totalPages - 1, page + 1, totalPages)
         runs.forEachIndexed { index, run ->
             val slot = contentSlots.getOrNull(index) ?: return@forEachIndexed
             inventory.setItem(slot, runItem(run))
-            holder.indexes[slot] = index
+            holder.runIds[slot] = run.id
         }
         drawRunButtons(inventory, page, totalPages, runs.isEmpty())
         player.openInventory(inventory)
@@ -81,14 +83,14 @@ object CleanupRunMenu : Listener {
         val entries = recoveryPage.entries
         val totalPages = recoveryPage.totalPages
         val page = recoveryPage.page
-        val holder = Holder(Screen.RECOVERY, runId, page, confirmIndex, confirmUntil)
+        val holder = Holder(Screen.RECOVERY, runId, page, totalPages, confirmIndex, confirmUntil)
         val title = recoveryTemplate.title
             .replace("{run}", runId)
             .replace("{page}", (page + 1).toString())
             .replace("{total}", totalPages.toString())
         val inventory = Bukkit.createInventory(holder, recoveryTemplate.size, title)
         holder.menuInventory = inventory
-        drawTemplate(inventory, recoveryTemplate, player)
+        recoveryTemplate.drawInto(inventory, player, page > 0, page < totalPages - 1, page + 1, totalPages)
         entries.forEachIndexed { offset, entry ->
             val slot = contentSlots[offset]
             inventory.setItem(slot, recoveryItem(entry, entry.index == confirmIndex && System.currentTimeMillis() <= confirmUntil))
@@ -114,6 +116,7 @@ object CleanupRunMenu : Listener {
         event.isCancelled = true
         if (event.clickedInventory != event.view.topInventory) return
         val player = event.whoClicked as? Player ?: return
+        if (!MenuClickGuard.allow(player.uniqueId)) return
         if (!player.hasPermission("cyuclear.admin")) {
             player.closeInventory()
             player.sendMessage(Language.get("no-permission"))
@@ -133,16 +136,9 @@ object CleanupRunMenu : Listener {
     }
 
     private fun clickRuns(player: Player, holder: Holder, slot: Int) {
-        val entry = holder.indexes[slot]
-        if (entry != null) {
-            val pageSize = maxOf(1, runsTemplate.slots('*').size)
-            val (runs) = CleanupRunManager.list(holder.page, pageSize)
-            val selected = runs.getOrNull(entry)
-            if (selected == null) {
-                openRuns(player, holder.page)
-                return
-            }
-            openRecovery(player, selected.id, 0)
+        val selectedId = holder.runIds[slot]
+        if (selectedId != null) {
+            openRecovery(player, selectedId, 0)
             return
         }
         if (runsTemplate.dispatch(
@@ -150,8 +146,8 @@ object CleanupRunMenu : Listener {
                 slot,
                 MenuActionBindings(
                     refresh = { target -> openRuns(target, holder.page) },
-                    openPreviousPage = { target -> openRuns(target, holder.page - 1) },
-                    openNextPage = { target -> openRuns(target, holder.page + 1) },
+                    openPreviousPage = if (holder.page > 0) ({ target -> openRuns(target, holder.page - 1) }) else null,
+                    openNextPage = if (holder.page < holder.totalPages - 1) ({ target -> openRuns(target, holder.page + 1) }) else null,
                     defaultClick = { target -> clickRunsDefault(target, holder.page, slot) }
                 )
             )
@@ -161,7 +157,8 @@ object CleanupRunMenu : Listener {
 
     private fun clickRunsDefault(player: Player, page: Int, slot: Int) {
         when {
-            slot in runsTemplate.slots('P') -> openRuns(player, page - 1)
+            slot in runsTemplate.slots('L') -> openRuns(player, page - 1)
+            slot in runsTemplate.slots('P') -> openRuns(player, page)
             slot in runsTemplate.slots('N') -> openRuns(player, page + 1)
             slot in runsTemplate.slots('B') -> AdminMenu.open(player)
             slot in runsTemplate.slots('X') -> player.closeInventory()
@@ -197,8 +194,8 @@ object CleanupRunMenu : Listener {
                 slot,
                 MenuActionBindings(
                     refresh = { target -> openRecovery(target, runId, holder.page) },
-                    openPreviousPage = { target -> openRecovery(target, runId, holder.page - 1) },
-                    openNextPage = { target -> openRecovery(target, runId, holder.page + 1) },
+                    openPreviousPage = if (holder.page > 0) ({ target -> openRecovery(target, runId, holder.page - 1) }) else null,
+                    openNextPage = if (holder.page < holder.totalPages - 1) ({ target -> openRecovery(target, runId, holder.page + 1) }) else null,
                     defaultClick = { target -> clickRecoveryDefault(target, runId, holder.page, slot) }
                 )
             )
@@ -208,7 +205,8 @@ object CleanupRunMenu : Listener {
 
     private fun clickRecoveryDefault(player: Player, runId: String, page: Int, slot: Int) {
         when {
-            slot in recoveryTemplate.slots('P') -> openRecovery(player, runId, page - 1)
+            slot in recoveryTemplate.slots('L') -> openRecovery(player, runId, page - 1)
+            slot in recoveryTemplate.slots('P') -> openRecovery(player, runId, page)
             slot in recoveryTemplate.slots('N') -> openRecovery(player, runId, page + 1)
             slot in recoveryTemplate.slots('B') -> openRuns(player, 0)
             slot in recoveryTemplate.slots('X') -> player.closeInventory()
@@ -304,44 +302,20 @@ object CleanupRunMenu : Listener {
         return item
     }
 
-    private fun drawTemplate(inventory: Inventory, template: ConfiguredMenu, player: Player) {
-        for ((row, line) in template.layout.withIndex()) {
-            for (column in 0 until minOf(9, line.length)) {
-                val symbol = line[column]
-                if (symbol == '*' || symbol == ' ') continue
-                val item = template.item(symbol, player) ?: continue
-                inventory.setItem(row * 9 + column, item)
-            }
-        }
-    }
-
     private fun drawRunButtons(inventory: Inventory, page: Int, totalPages: Int, empty: Boolean) {
         val isEn = Language.isEnglish
-        setLore(inventory, runsTemplate.slots('P'), if (page > 0) listOf(if (isEn) "&#D7DEE8› &#8A96A8Left-Click for prev page" else "&#D7DEE8› &#8A96A8左键上一页") else listOf(if (isEn) "&#5B6472First page" else "&#5B6472已经是第一页"))
-        setLore(inventory, runsTemplate.slots('N'), if (page < totalPages - 1) listOf(if (isEn) "&#D7DEE8› &#8A96A8Left-Click for next page" else "&#D7DEE8› &#8A96A8左键下一页") else listOf(if (isEn) "&#5B6472Last page" else "&#5B6472已经是最后一页"))
         if (empty) setEmpty(inventory, runsTemplate.slots('*').firstOrNull(), if (isEn) "No cleanup runs recorded" else "当前还没有清理批次")
     }
 
     private fun drawRecoveryButtons(inventory: Inventory, page: Int, totalPages: Int, empty: Boolean) {
         val isEn = Language.isEnglish
-        setLore(inventory, recoveryTemplate.slots('P'), if (page > 0) listOf(if (isEn) "&#D7DEE8› &#8A96A8Left-Click for prev page" else "&#D7DEE8› &#8A96A8左键上一页") else listOf(if (isEn) "&#5B6472First page" else "&#5B6472已经是第一页"))
-        setLore(inventory, recoveryTemplate.slots('N'), if (page < totalPages - 1) listOf(if (isEn) "&#D7DEE8› &#8A96A8Left-Click for next page" else "&#D7DEE8› &#8A96A8左键下一页") else listOf(if (isEn) "&#5B6472Last page" else "&#5B6472已经是最后一页"))
         if (empty) setEmpty(inventory, recoveryTemplate.slots('*').firstOrNull(), if (isEn) "No recovery items captured for this run" else "这个批次没有保存恢复物品")
     }
 
     private fun setEmpty(inventory: Inventory, slot: Int?, text: String) {
         if (slot == null) return
         val item = ItemStack(Material.matchMaterial("PAPER") ?: Material.STONE)
-        item.itemMeta = item.itemMeta?.also { meta -> meta.setDisplayName(ColorUtils.color("&#8A96A8$text")) }
+        item.itemMeta = item.itemMeta?.also { meta -> meta.setDisplayName(ColorUtils.color("&#FBBF24&l$text")) }
         inventory.setItem(slot, item)
-    }
-
-    private fun setLore(inventory: Inventory, slots: List<Int>, lines: List<String>) {
-        for (slot in slots) {
-            val item = inventory.getItem(slot) ?: continue
-            val meta = item.itemMeta ?: continue
-            meta.lore = lines.map(ColorUtils::color)
-            item.itemMeta = meta
-        }
     }
 }

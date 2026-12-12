@@ -179,7 +179,8 @@ object CleanupRunManager {
             removedItems += safeAmount
             val index = decision.reasonKey.ordinal
             ensureReasonStorage()
-            itemReasons!![index] += safeAmount
+            val reasons = itemReasons ?: return
+            reasons[index] += safeAmount
             touch(index)
         }
 
@@ -188,7 +189,8 @@ object CleanupRunManager {
             removedEntities += safeAmount
             val index = decision.reasonKey.ordinal
             ensureReasonStorage()
-            entityReasons!![index] += safeAmount
+            val reasons = entityReasons ?: return
+            reasons[index] += safeAmount
             touch(index)
         }
 
@@ -222,34 +224,43 @@ object CleanupRunManager {
             if (committed) return
             committed = true
             val captured = capturedEntries
-            if (record.status != Status.RUNNING) {
-                repeat(captured?.size ?: 0) { record.releaseRecoveryEntry() }
-                return
-            }
-            record.removedItems.addAndGet(removedItems)
-            record.removedEntities.addAndGet(removedEntities)
-            record.scannedEntities.addAndGet(scannedEntities)
-            record.skippedRecoveryEntries.addAndGet(skippedRecoveryEntries)
-            if (captured != null) {
-                record.recoveryEntries.addAll(captured)
-                record.recoveryEntryCount.addAndGet(captured.size)
-            }
-            val itemReasonValues = itemReasons
-            val entityReasonValues = entityReasons
-            val touchedIndexes = touchedReasonIndexes
-            if (itemReasonValues != null && entityReasonValues != null && touchedIndexes != null) {
-                for (offset in 0 until touchedReasonCount) {
-                    val index = touchedIndexes[offset]
-                    if (itemReasonValues[index] > 0L) record.itemReasons.addAndGet(index, itemReasonValues[index])
-                    if (entityReasonValues[index] > 0L) record.entityReasons.addAndGet(index, entityReasonValues[index])
+            synchronized(record.lock) {
+                val alreadyFinished = record.status != Status.RUNNING
+                if (alreadyFinished && removedItems == 0L && removedEntities == 0L && captured.isNullOrEmpty()) {
+                    return
+                }
+                record.removedItems.addAndGet(removedItems)
+                record.removedEntities.addAndGet(removedEntities)
+                record.scannedEntities.addAndGet(scannedEntities)
+                record.skippedRecoveryEntries.addAndGet(skippedRecoveryEntries)
+                if (alreadyFinished) {
+                    cumulativeCleanedItems.addAndGet(removedItems)
+                    cumulativeCleanedEntities.addAndGet(removedEntities)
+                    cumulativeScannedEntities.addAndGet(scannedEntities.toLong())
+                }
+                if (captured != null) {
+                    record.recoveryEntries.addAll(captured)
+                    record.recoveryEntryCount.addAndGet(captured.size)
+                }
+                val itemReasonValues = itemReasons
+                val entityReasonValues = entityReasons
+                val touchedIndexes = touchedReasonIndexes
+                if (itemReasonValues != null && entityReasonValues != null && touchedIndexes != null) {
+                    for (offset in 0 until touchedReasonCount) {
+                        val index = touchedIndexes[offset]
+                        if (itemReasonValues[index] > 0L) record.itemReasons.addAndGet(index, itemReasonValues[index])
+                        if (entityReasonValues[index] > 0L) record.entityReasons.addAndGet(index, entityReasonValues[index])
+                    }
                 }
             }
         }
 
         private fun touch(index: Int) {
-            if (touchedReasons!![index]) return
-            touchedReasons!![index] = true
-            touchedReasonIndexes!![touchedReasonCount++] = index
+            val touched = touchedReasons ?: return
+            val indexes = touchedReasonIndexes ?: return
+            if (touched[index]) return
+            touched[index] = true
+            indexes[touchedReasonCount++] = index
         }
 
         private fun ensureReasonStorage() {
@@ -547,12 +558,12 @@ object CleanupRunManager {
             record.durationMillis = durationMillis.coerceAtLeast(0L)
             record.finishedAt = System.currentTimeMillis()
             record.revision.incrementAndGet()
+            if (active === record) active = null
             cumulativeScannedChunks.addAndGet(record.processedChunks.toLong())
             cumulativeScannedEntities.addAndGet(record.scannedEntities.get().toLong())
             cumulativeCleanedItems.addAndGet(record.removedItems.get())
             cumulativeCleanedEntities.addAndGet(record.removedEntities.get())
         }
-        if (active === record) active = null
         saveAsync(record)
     }
 

@@ -8,13 +8,18 @@ import org.bukkit.event.Listener
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
+import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryDragEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import org.cyuCBMclean.cyuclear.Cyuclear
 import org.cyuCBMclean.cyuclear.config.Language
 import org.cyuCBMclean.cyuclear.config.Settings
+import org.cyuCBMclean.cyuclear.service.ActivationService
 import org.cyuCBMclean.cyuclear.service.BinClaimAudit
 import org.cyuCBMclean.cyuclear.service.DepositBufferManager
 import org.cyuCBMclean.cyuclear.service.PlayerDepositService
@@ -25,38 +30,84 @@ import org.cyuCBMclean.cyuclear.scheduler.CyuScheduler
 import org.cyuCBMclean.cyuclear.cluster.ClusterManager
 import kotlin.math.ceil
 
-class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
+class BinMenu(requestedPage: Int = 0) : InventoryHolder {
 
     private val realItemMap = HashMap<Int, ItemStack>()
     private val trashSlots = ArrayList<Int>()
     private val customButtonSlots = HashMap<Int, BinMenuDefinition.Button>()
     private val menuDefinition = BinMenuDefinition.snapshot()
     private val inventory: Inventory
-    val totalPages: Int
-    val page: Int
+    var totalPages: Int
+        private set
+    var page: Int
+        private set
 
-    companion object : VoidBinViewController {
+    companion object : Listener, VoidBinViewController {
+        private val openViewers = ConcurrentHashMap.newKeySet<UUID>()
+
+        @EventHandler
+        fun onClick(event: InventoryClickEvent) {
+            val holder = event.view.topInventory.holder as? BinMenu ?: return
+            holder.handleClick(event)
+        }
+
+        @EventHandler
+        fun onClose(event: InventoryCloseEvent) {
+            if (event.inventory.holder is BinMenu) {
+                openViewers.remove(event.player.uniqueId)
+            }
+        }
+
+        @EventHandler
+        fun onQuit(event: PlayerQuitEvent) {
+            openViewers.remove(event.player.uniqueId)
+        }
+
+        @EventHandler
+        fun onDrag(event: InventoryDragEvent) {
+            val holder = event.inventory.holder
+            if (holder is BinMenu && event.rawSlots.any { it < event.view.topInventory.size }) {
+                event.isCancelled = true
+            }
+        }
+
+        override fun hasOpenMenus(): Boolean = openViewers.isNotEmpty()
+
         fun refreshOpenMenus() {
+            if (openViewers.isEmpty()) return
             CyuScheduler.runTask(Cyuclear.instance, Runnable {
-                refreshOpenMenus(VoidBinManager.createMenuSnapshot())
+                if (openViewers.isNotEmpty()) {
+                    refreshOpenMenus(VoidBinManager.createMenuSnapshot())
+                }
             })
         }
 
         override fun refreshOpenMenus(snapshot: VoidBinManager.MenuSnapshot) {
-            for (player in Bukkit.getOnlinePlayers()) {
+            if (openViewers.isEmpty()) return
+            for (viewerId in openViewers.toList()) {
+                val player = Bukkit.getPlayer(viewerId)
+                if (player == null || !player.isOnline) {
+                    openViewers.remove(viewerId)
+                    continue
+                }
                 CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
                     val holder = player.openInventory.topInventory.holder as? BinMenu
                     if (holder != null) {
                         holder.redrawContent(snapshot)
                         holder.renderButtons(player)
                         player.updateInventory()
+                    } else {
+                        openViewers.remove(viewerId)
                     }
                 })
             }
         }
 
         override fun closeOpenMenus() {
-            for (player in Bukkit.getOnlinePlayers()) {
+            val viewers = openViewers.toList()
+            openViewers.clear()
+            for (viewerId in viewers) {
+                val player = Bukkit.getPlayer(viewerId) ?: continue
                 CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
                     if (player.openInventory.topInventory.holder is BinMenu) player.closeInventory()
                 })
@@ -108,6 +159,9 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
         }
 
         val itemsPerPage = maxOf(1, trashSlots.size)
+        val totalItems = if (Settings.binStackedMode) snapshot.stackedItems.size else snapshot.flatItems.size
+        totalPages = maxOf(1, ceil(totalItems.toDouble() / itemsPerPage).toInt())
+        if (page >= totalPages) page = totalPages - 1
         val startIndex = page * itemsPerPage
         var trashSlotIndex = 0
 
@@ -162,18 +216,25 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
     fun open(player: Player) {
         renderButtons(player)
         player.openInventory(inventory)
+        openViewers.add(player.uniqueId)
     }
 
     private fun renderButtons(player: Player) {
+        val hasPrev = page > 0
+        val hasNext = page < totalPages - 1
+        val borderButton = menuDefinition.button('#')
         for ((slot, button) in customButtonSlots) {
-            inventory.setItem(slot, button.render(player))
+            val item = if (button.shouldShow(hasPrev, hasNext)) {
+                button.render(player, page + 1, totalPages)
+            } else {
+                borderButton?.render(player)
+            }
+            inventory.setItem(slot, item)
         }
     }
 
-    @EventHandler
-    fun onClick(event: InventoryClickEvent) {
+    private fun handleClick(event: InventoryClickEvent) {
         val top = event.view.topInventory
-        val holder = top.holder as? BinMenu ?: return
         val player = event.whoClicked as? Player ?: return
 
         if (event.action == InventoryAction.COLLECT_TO_CURSOR || event.click == ClickType.DOUBLE_CLICK) {
@@ -184,6 +245,8 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
         if (event.clickedInventory == event.view.bottomInventory) {
             if (event.isShiftClick) {
                 event.isCancelled = true
+                if (!MenuClickGuard.allow(player.uniqueId)) return
+                if (!ensureCanUseBin(player)) return
                 val clickedItem = event.currentItem ?: return
                 if (clickedItem.type == Material.AIR) return
 
@@ -209,7 +272,9 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
                                 player.sendMessage(Language.get("bin-deposit-buffer-staged"))
                             }
                             SoundNoticeManager.play(player, SoundNoticeManager.Event.BIN_DEPOSIT)
-                            DepositBufferMenu.open(player)
+                            CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
+                                if (player.isOnline) DepositBufferMenu.open(player)
+                            })
                         }
                         DepositBufferManager.StageStatus.LIMIT -> player.sendMessage(Language.get("bin-deposit-limit"))
                         DepositBufferManager.StageStatus.PERSIST_FAILED -> player.sendMessage(Language.get("bin-buffer-persist-failed"))
@@ -234,21 +299,25 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
         event.isCancelled = true
         val slot = event.rawSlot
         if (slot < 0 || slot >= top.size) return
+        if (!MenuClickGuard.allow(player.uniqueId)) return
 
-        if (holder.customButtonSlots.containsKey(slot)) {
-            val button = holder.customButtonSlots[slot]!!
+        if (customButtonSlots.containsKey(slot)) {
+            val button = customButtonSlots[slot] ?: return
+            val hasPrev = page > 0
+            val hasNext = page < totalPages - 1
+            if (!button.shouldShow(hasPrev, hasNext)) return
             MenuActionExecutor.execute(
                 player,
                 button.actions,
                 MenuActionBindings(
-                    refresh = { target -> MenuActionExecutor.openBin(target, holder.page) },
-                    openPreviousPage = if (holder.page > 0) {
-                        { target -> MenuActionExecutor.openBin(target, holder.page - 1) }
+                    refresh = { target -> MenuActionExecutor.openBin(target, page) },
+                    openPreviousPage = if (page > 0) {
+                        { target -> MenuActionExecutor.openBin(target, page - 1) }
                     } else {
                         null
                     },
-                    openNextPage = if (holder.page < holder.totalPages - 1) {
-                        { target -> MenuActionExecutor.openBin(target, holder.page + 1) }
+                    openNextPage = if (page < totalPages - 1) {
+                        { target -> MenuActionExecutor.openBin(target, page + 1) }
                     } else {
                         null
                     }
@@ -257,10 +326,11 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
             return
         }
 
-        if (holder.trashSlots.contains(slot)) {
+        if (trashSlots.contains(slot)) {
+            if (!ensureCanUseBin(player)) return
             val cursor: ItemStack? = event.cursor
             if (cursor != null && cursor.type != Material.AIR) return
-            if (holder.isClaimCoolingDown(player)) return
+            if (isClaimCoolingDown(player)) return
 
             val clickedItem = event.currentItem ?: return
             if (clickedItem.type == Material.AIR) return
@@ -269,7 +339,7 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
             val requestedAmount: Int
             val clearSlotOnSuccess: Boolean
             if (Settings.binStackedMode) {
-                baseItem = holder.realItemMap[slot] ?: run {
+                baseItem = realItemMap[slot] ?: run {
                     player.sendMessage(Language.get("bin-item-gone"))
                     refreshOpenMenus()
                     return
@@ -283,7 +353,7 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
                 clearSlotOnSuccess = false
             } else {
                 if (event.click != ClickType.LEFT && event.click != ClickType.RIGHT && event.click != ClickType.SHIFT_LEFT && event.click != ClickType.SHIFT_RIGHT) return
-                baseItem = holder.realItemMap[slot]?.clone() ?: run {
+                baseItem = realItemMap[slot]?.clone() ?: run {
                     player.sendMessage(Language.get("bin-item-gone"))
                     refreshOpenMenus()
                     return
@@ -297,48 +367,96 @@ class BinMenu(requestedPage: Int = 0) : InventoryHolder, Listener {
                 player.sendMessage(Language.get("bin-claim-pending"))
                 return
             }
-            holder.claimItem(player, baseItem, requestedAmount, slot, clearSlotOnSuccess)
+            claimItem(player, baseItem, requestedAmount, slot, clearSlotOnSuccess)
         }
     }
 
+    private fun ensureCanUseBin(player: Player): Boolean {
+        if (!player.hasPermission("cyuclear.use") && !player.hasPermission("cyuclear.admin")) {
+            player.closeInventory()
+            player.sendMessage(Language.get("no-permission"))
+            return false
+        }
+        if (!ActivationService.isActive()) {
+            player.closeInventory()
+            player.sendMessage(Language.get("plugin-disabled"))
+            return false
+        }
+        if (Settings.clusterEnabled && !ClusterManager.isActive()) {
+            player.closeInventory()
+            player.sendMessage(Language.get("bin-sync-unavailable"))
+            return false
+        }
+        if (!VoidBinManager.isOpen()) {
+            player.closeInventory()
+            player.sendMessage(Language.get(if (VoidBinManager.expireTime == 0L) "bin-empty" else "bin-expired"))
+            return false
+        }
+        return true
+    }
+
     private fun claimItem(player: Player, baseItem: ItemStack, requestedAmount: Int, slot: Int, clearSlotOnSuccess: Boolean) {
+        val expectedCycle = VoidBinManager.currentCycleVersion()
         VoidBinManager.takeAmountAsync(player, baseItem, requestedAmount) { reservation ->
             CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
-                VoidBinManager.finishClaim(player)
                 val takenAmount = reservation.amount
                 if (!player.isOnline) {
-                    VoidBinManager.releaseClaim(reservation, baseItem)
+                    VoidBinManager.finishClaim(player)
+                    VoidBinManager.releaseClaim(reservation, baseItem, expectedCycle)
                     return@Runnable
                 }
                 if (takenAmount < 0) {
+                    VoidBinManager.finishClaim(player)
                     player.sendMessage(Language.get("bin-sync-unavailable"))
                     return@Runnable
                 }
                 if (takenAmount == 0) {
+                    VoidBinManager.finishClaim(player)
                     player.sendMessage(Language.get("bin-item-gone"))
                     refreshOpenMenus()
                     return@Runnable
                 }
 
-                val giveItem = baseItem.clone()
-                giveItem.amount = takenAmount
-                if (clearSlotOnSuccess) inventory.setItem(slot, ItemStack(Material.AIR))
-                val leftover = player.inventory.addItem(giveItem)
-                leftover.forEach { (_, item) -> player.world.dropItem(player.location, item) }
-                BinClaimAudit.record(player, baseItem, takenAmount, reservation, if (leftover.isEmpty()) "inventory" else "inventory_and_drop")
-                VoidBinManager.completeClaim(reservation)
-                startClaimCooldown(player)
+                if (!Settings.clusterEnabled) {
+                    VoidBinManager.finishClaim(player)
+                    if (clearSlotOnSuccess && realItemMap[slot]?.isSimilar(baseItem) == true) {
+                        inventory.setItem(slot, ItemStack(Material.AIR))
+                    }
+                    val allInInventory = VoidBinManager.giveItemSafely(player, baseItem, takenAmount)
+                    BinClaimAudit.record(player, baseItem, takenAmount, reservation, if (allInInventory) "inventory" else "inventory_and_drop")
+                    startClaimCooldown(player)
+                    return@Runnable
+                }
+
+                VoidBinManager.completeClaimAtomic(reservation) { completed ->
+                    CyuScheduler.runEntityTask(Cyuclear.instance, player, Runnable {
+                        VoidBinManager.finishClaim(player)
+                        if (!completed) {
+                            player.sendMessage(Language.get("bin-item-gone"))
+                            refreshOpenMenus()
+                            return@Runnable
+                        }
+                        if (!player.isOnline) {
+                            ClusterManager.restoreSharedBinReservation(reservation)
+                            return@Runnable
+                        }
+                        if (clearSlotOnSuccess && realItemMap[slot]?.isSimilar(baseItem) == true) {
+                            inventory.setItem(slot, ItemStack(Material.AIR))
+                        }
+                        val allInInventory = VoidBinManager.giveItemSafely(player, baseItem, takenAmount)
+                        BinClaimAudit.record(player, baseItem, takenAmount, reservation, if (allInInventory) "inventory" else "inventory_and_drop")
+                        startClaimCooldown(player)
+                    }, Runnable {
+                        VoidBinManager.finishClaim(player)
+                        if (completed) {
+                            ClusterManager.restoreSharedBinReservation(reservation)
+                        }
+                    })
+                }
             }, Runnable {
                 VoidBinManager.finishClaim(player)
-                VoidBinManager.releaseClaim(reservation, baseItem)
+                VoidBinManager.releaseClaim(reservation, baseItem, expectedCycle)
             })
-        }
-    }
-    @EventHandler
-    fun onDrag(event: InventoryDragEvent) {
-        val holder = event.inventory.holder
-        if (holder is BinMenu && event.rawSlots.any { it < event.view.topInventory.size }) {
-            event.isCancelled = true
         }
     }
 

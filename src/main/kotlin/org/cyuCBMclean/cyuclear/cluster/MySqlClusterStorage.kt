@@ -15,12 +15,17 @@ internal class MySqlClusterStorage : ClusterStorage {
 
     private companion object {
         const val BIN_CLAIM_TTL_MILLIS = 86400000L
+        const val VALIDATION_IDLE_MILLIS = 30_000L
+        val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+        val SHA256: ThreadLocal<MessageDigest> = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
     }
 
     @Volatile
     private var driverLoaded = false
     @Volatile
     private var activeConnection: Connection? = null
+    @Volatile
+    private var lastUsedAtMillis: Long = 0L
 
     override fun pulse(request: ClusterPulseRequest): ClusterPulseResult = transaction { connection ->
         ensureStateRow(connection, request.clusterId)
@@ -59,7 +64,7 @@ internal class MySqlClusterStorage : ClusterStorage {
             (runId.isBlank() || now >= executeAt + request.executionGraceMillis)
         ) {
             executeAt = nextExecutionAt(now, request.cleanupIntervalMillis)
-            runId = "${request.identity}:${executeAt}"
+            runId = "$executeAt-${request.serverId}"
         }
 
         updateClusterState(
@@ -189,6 +194,13 @@ internal class MySqlClusterStorage : ClusterStorage {
                     statement.executeUpdate()
                 }
                 connection.prepareStatement(
+                    "DELETE FROM ${table("bin_batches")} WHERE cluster_id = ? AND created_at_millis <= ?"
+                ).use { statement ->
+                    statement.setString(1, clusterId)
+                    statement.setLong(2, storageNow(connection) - ttlMillis.coerceAtLeast(BIN_CLAIM_TTL_MILLIS))
+                    statement.executeUpdate()
+                }
+                connection.prepareStatement(
                     "UPDATE ${table("cluster_state")} " +
                         "SET bin_cycle_id = ?, bin_expire_at_millis = 0, bin_revision = 0, updated_at_millis = ? " +
                         "WHERE cluster_id = ?"
@@ -205,6 +217,7 @@ internal class MySqlClusterStorage : ClusterStorage {
     override fun addBinItems(
         clusterId: String,
         cycleId: String,
+        batchId: String,
         items: Map<String, Int>,
         ttlMillis: Long
     ): Long? = transaction { connection ->
@@ -217,11 +230,24 @@ internal class MySqlClusterStorage : ClusterStorage {
         }
 
         val now = storageNow(connection)
+        if (batchId.isNotBlank()) {
+            val inserted = connection.prepareStatement(
+                "INSERT IGNORE INTO ${table("bin_batches")} (cluster_id, batch_id, created_at_millis) VALUES (?, ?, ?)"
+            ).use { statement ->
+                statement.setString(1, clusterId)
+                statement.setString(2, batchId)
+                statement.setLong(3, now)
+                statement.executeUpdate()
+            }
+            if (inserted == 0) {
+                return@transaction state.binRevision
+            }
+        }
         connection.prepareStatement(
             "INSERT INTO ${table("bin_items")} " +
                 "(cluster_id, cycle_id, item_hash, encoded_item, amount, updated_at_millis) VALUES (?, ?, ?, ?, ?, ?) " +
                 "ON DUPLICATE KEY UPDATE encoded_item = VALUES(encoded_item), " +
-                "amount = amount + VALUES(amount), updated_at_millis = VALUES(updated_at_millis)"
+                "amount = LEAST(2147483647, CAST(amount AS UNSIGNED) + VALUES(amount)), updated_at_millis = VALUES(updated_at_millis)"
         ).use { statement ->
             items.forEach { (encodedItem, amount) ->
                 statement.setString(1, clusterId)
@@ -250,7 +276,7 @@ internal class MySqlClusterStorage : ClusterStorage {
         if (state.binCycleId != cycleId) {
             return@transaction 0L
         }
-        val expireAt = maxOf(state.binExpireAtMillis, now + durationMillis)
+        val expireAt = if (durationMillis < 0L) -1L else if (state.binExpireAtMillis < 0L) -1L else maxOf(state.binExpireAtMillis, now + durationMillis)
         connection.prepareStatement(
             "UPDATE ${table("cluster_state")} " +
                 "SET bin_expire_at_millis = ?, updated_at_millis = ? WHERE cluster_id = ?"
@@ -263,18 +289,17 @@ internal class MySqlClusterStorage : ClusterStorage {
         expireAt
     }
 
-    override fun readBinState(clusterId: String, withItems: Boolean): ClusterBinState = transaction { connection ->
-        ensureStateRow(connection, clusterId)
-        val state = readState(connection, clusterId)
-        val items = if (withItems && state.binCycleId.isNotBlank()) {
+    override fun readBinState(clusterId: String, withItems: Boolean): ClusterBinState = readOnly { connection ->
+        val state = readStateOrNull(connection, clusterId)
+        val items = if (withItems && state != null && state.binCycleId.isNotBlank()) {
             loadBinItems(connection, clusterId, state.binCycleId)
         } else {
             emptyMap()
         }
         ClusterBinState(
-            cycleId = state.binCycleId,
-            expireAtMillis = state.binExpireAtMillis,
-            revision = state.binRevision,
+            cycleId = state?.binCycleId.orEmpty(),
+            expireAtMillis = state?.binExpireAtMillis ?: 0L,
+            revision = state?.binRevision ?: 0L,
             storageNowMillis = storageNow(connection),
             items = items
         )
@@ -290,7 +315,7 @@ internal class MySqlClusterStorage : ClusterStorage {
     ): ClusterBinReservation = transaction { connection ->
         val now = storageNow(connection)
         val state = readStateForUpdate(connection, clusterId)
-        if (state.binCycleId != cycleId || state.binExpireAtMillis <= now) {
+        if (state.binCycleId != cycleId || (state.binExpireAtMillis >= 0L && state.binExpireAtMillis <= now)) {
             return@transaction ClusterBinReservation("", cycleId, playerId, encodedItem, -1, state.binRevision)
         }
         val key = itemHash(encodedItem)
@@ -366,6 +391,30 @@ internal class MySqlClusterStorage : ClusterStorage {
         }
     }
 
+    override fun restoreBinReservation(clusterId: String, reservation: ClusterBinReservation, ttlMillis: Long) {
+        if (reservation.claimId.isBlank() || reservation.cycleId.isBlank() || reservation.playerId.isBlank() || reservation.encodedItem.isBlank() || reservation.amount <= 0) {
+            return
+        }
+        transaction { connection ->
+            val now = storageNow(connection)
+            connection.prepareStatement(
+                "INSERT IGNORE INTO ${table("bin_claims")} " +
+                    "(cluster_id, cycle_id, claim_id, player_id, item_hash, encoded_item, amount, created_at_millis) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            ).use { statement ->
+                statement.setString(1, clusterId)
+                statement.setString(2, reservation.cycleId)
+                statement.setString(3, reservation.claimId)
+                statement.setString(4, reservation.playerId)
+                statement.setString(5, itemHash(reservation.encodedItem))
+                statement.setString(6, reservation.encodedItem)
+                statement.setInt(7, reservation.amount)
+                statement.setLong(8, now)
+                statement.executeUpdate()
+            }
+        }
+    }
+
     override fun releaseBinReservation(
         clusterId: String,
         cycleId: String,
@@ -374,9 +423,6 @@ internal class MySqlClusterStorage : ClusterStorage {
     ): Long? = transaction { connection ->
         val now = storageNow(connection)
         val state = readStateForUpdate(connection, clusterId)
-        if (state.binCycleId != cycleId || state.binExpireAtMillis <= now) {
-            return@transaction null
-        }
         val reservation = readBinReservationForUpdate(connection, clusterId, cycleId, claimId) ?: return@transaction null
         if (reservation.playerId != playerId) return@transaction null
         connection.prepareStatement(
@@ -387,11 +433,14 @@ internal class MySqlClusterStorage : ClusterStorage {
             statement.setString(3, claimId)
             statement.executeUpdate()
         }
+        if (state.binCycleId != cycleId || (state.binExpireAtMillis >= 0L && state.binExpireAtMillis <= now)) {
+            return@transaction null
+        }
 
         connection.prepareStatement(
             "INSERT INTO ${table("bin_items")} " +
                 "(cluster_id, cycle_id, item_hash, encoded_item, amount, updated_at_millis) VALUES (?, ?, ?, ?, ?, ?) " +
-                "ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount), updated_at_millis = VALUES(updated_at_millis)"
+                "ON DUPLICATE KEY UPDATE amount = LEAST(2147483647, CAST(amount AS UNSIGNED) + VALUES(amount)), updated_at_millis = VALUES(updated_at_millis)"
         ).use { statement ->
             statement.setString(1, clusterId)
             statement.setString(2, cycleId)
@@ -406,8 +455,7 @@ internal class MySqlClusterStorage : ClusterStorage {
         revision
     }
 
-    override fun findBinReservations(clusterId: String, playerId: String): List<ClusterBinReservation> = transaction { connection ->
-        ensureStateRow(connection, clusterId)
+    override fun findBinReservations(clusterId: String, playerId: String): List<ClusterBinReservation> = readOnly { connection ->
         val now = storageNow(connection)
         connection.prepareStatement(
             "SELECT cycle_id, claim_id, encoded_item, amount FROM ${table("bin_claims")} " +
@@ -444,6 +492,19 @@ internal class MySqlClusterStorage : ClusterStorage {
     }
 
     @Synchronized
+    private fun <T> readOnly(block: (Connection) -> T): T {
+        val connection = connection()
+        return try {
+            val result = block(connection)
+            lastUsedAtMillis = System.currentTimeMillis()
+            result
+        } catch (exception: Throwable) {
+            if (exception is SQLException) closeConnection()
+            throw exception
+        }
+    }
+
+    @Synchronized
     private fun <T> transaction(block: (Connection) -> T): T {
         val connection = connection()
         val autoCommit = connection.autoCommit
@@ -451,6 +512,7 @@ internal class MySqlClusterStorage : ClusterStorage {
         return try {
             val result = block(connection)
             connection.commit()
+            lastUsedAtMillis = System.currentTimeMillis()
             result
         } catch (exception: Throwable) {
             runCatching { connection.rollback() }
@@ -467,20 +529,25 @@ internal class MySqlClusterStorage : ClusterStorage {
 
     private fun connection(): Connection {
         val current = activeConnection
-        if (current != null && runCatching { current.isValid(2) }.getOrDefault(false)) {
-            return current
+        if (current != null && !current.isClosed) {
+            val idle = System.currentTimeMillis() - lastUsedAtMillis
+            if (idle < VALIDATION_IDLE_MILLIS || runCatching { current.isValid(2) }.getOrDefault(false)) {
+                return current
+            }
         }
         closeConnection()
         if (!driverLoaded) {
             Driver()
             driverLoaded = true
         }
+        val sslParams = if (Settings.clusterMysqlSsl) "useSSL=true" else "useSSL=false&allowPublicKeyRetrieval=true"
         val url = "jdbc:mysql://${Settings.clusterMysqlHost}:${Settings.clusterMysqlPort}/" +
             "${Settings.clusterMysqlDatabase}?useUnicode=true&characterEncoding=utf8" +
-            "&useSSL=${Settings.clusterMysqlSsl}&connectTimeout=${Settings.clusterMysqlConnectTimeoutMillis}" +
+            "&$sslParams&connectTimeout=${Settings.clusterMysqlConnectTimeoutMillis}" +
             "&socketTimeout=${Settings.clusterMysqlSocketTimeoutMillis}&tcpKeepAlive=true"
         return DriverManager.getConnection(url, Settings.clusterMysqlUsername, Settings.clusterMysqlPassword).also { connection ->
             activeConnection = connection
+            lastUsedAtMillis = System.currentTimeMillis()
             ensureSchema(connection)
         }
     }
@@ -531,6 +598,12 @@ internal class MySqlClusterStorage : ClusterStorage {
                 "amount INT NOT NULL, created_at_millis BIGINT NOT NULL, " +
                     "PRIMARY KEY (cluster_id, cycle_id, claim_id), KEY player_claims (cluster_id, cycle_id, player_id), " +
                     "KEY player_pending (cluster_id, player_id, created_at_millis)) " +
+                    "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            )
+            statement.executeUpdate(
+                "CREATE TABLE IF NOT EXISTS ${table("bin_batches")} (" +
+                    "cluster_id VARCHAR(64) NOT NULL, batch_id VARCHAR(64) NOT NULL, created_at_millis BIGINT NOT NULL, " +
+                    "PRIMARY KEY (cluster_id, batch_id), KEY created_at (cluster_id, created_at_millis)) " +
                     "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
             )
         }
@@ -725,9 +798,41 @@ internal class MySqlClusterStorage : ClusterStorage {
     private fun nextExecutionAt(now: Long, intervalMillis: Long): Long =
         ((now / intervalMillis) + 1) * intervalMillis
 
+    private fun readStateOrNull(connection: Connection, clusterId: String): StateRow? {
+        connection.prepareStatement(
+            "SELECT identity_text, identity_expires_at_millis, leader_server_id, leader_expires_at_millis, " +
+                "cleanup_run_id, cleanup_execute_at_millis, bin_cycle_id, bin_expire_at_millis, bin_revision " +
+                "FROM ${table("cluster_state")} WHERE cluster_id = ?"
+        ).use { statement ->
+            statement.setString(1, clusterId)
+            statement.executeQuery().use { result ->
+                if (!result.next()) return null
+                return StateRow(
+                    identity = result.getString(1),
+                    identityExpiresAtMillis = result.getLong(2),
+                    leaderServerId = result.getString(3),
+                    leaderExpiresAtMillis = result.getLong(4),
+                    cleanupRunId = result.getString(5),
+                    cleanupExecuteAtMillis = result.getLong(6),
+                    binCycleId = result.getString(7),
+                    binExpireAtMillis = result.getLong(8),
+                    binRevision = result.getLong(9)
+                )
+            }
+        }
+    }
+
     private fun itemHash(encodedItem: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(encodedItem.toByteArray(StandardCharsets.UTF_8))
-        return digest.joinToString("") { byte -> "%02x".format(byte) }
+        val md = SHA256.get()
+        md.reset()
+        val digest = md.digest(encodedItem.toByteArray(StandardCharsets.UTF_8))
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
     }
 
     private fun table(suffix: String): String = Settings.clusterMysqlTablePrefix + suffix

@@ -1,0 +1,192 @@
+# Welcome to CyuClear
+# CyuCloud Portal: https://nexu.cyucloud.cn/
+# MineBBS: https://www.minebbs.com/members/hansoffice.59149/
+# QQ Group: 331910315
+#
+# --- Permission Nodes ---
+# cyuclear.use         - Allow /cc bin to open the void bin
+# cyuclear.bin.deposit - Allow manually depositing items into the void bin buffer
+# cyuclear.admin       - Allow reload, manual cleanup, preview, admin menus, and diagnostics
+#
+# --- Main Files ---
+# config.yml   - Cleanup schedule, performance, audit, recovery, emergency sweeps, worlds
+# rules.yml    - Drop/entity filter lists, realtime throttling, per-block & chunk limits
+# areas.yml    - Per-world and 3D region cleanup, recovery, and deposit overrides
+# storage.yml  - Cross-server sync, Redis, and MySQL
+# void-bin.yml - Void bin window, entry rules, deposit buffer, and claim settings
+# sounds.yml   - Notification sounds
+# lang/        - Bilingual language files (zh_cn.yml / en_us.yml)
+# menus/       - GUI menu layouts
+#
+# --- PlaceholderAPI Placeholders ---
+# %cyuclear_enabled%               - Master switch state
+# %cyuclear_active%                - Whether scheduled cleanup is currently active
+# %cyuclear_interval_seconds%      - Auto cleanup interval (seconds)
+# %cyuclear_countdown%             - Seconds remaining until next cleanup
+# %cyuclear_countdown_text%        - Formatted countdown text until next cleanup
+# %cyuclear_is_running%            - Whether a cleanup scan is running right now
+# %cyuclear_run_id%                - Active cleanup run id
+# %cyuclear_run_origin%            - Active cleanup origin (scheduled/manual/panic)
+# %cyuclear_run_status%            - Active cleanup status
+# %cyuclear_run_queued_chunks%     - Total queued chunks in current run
+# %cyuclear_run_processed_chunks%  - Processed chunks in current run
+# %cyuclear_run_failed_chunks%     - Failed chunks in current run
+# %cyuclear_run_scanned_entities%  - Total scanned entities in current run
+# %cyuclear_run_items%             - Cleared items in current run
+# %cyuclear_run_entities%          - Cleared entities in current run
+# %cyuclear_last_items%            - Cleared items in last run
+# %cyuclear_last_entities%         - Cleared entities in last run
+# %cyuclear_last_total%            - Total cleared objects in last run
+# %cyuclear_last_time%             - Last run duration in milliseconds
+# %cyuclear_last_time_text%        - Formatted last run duration
+# %cyuclear_bin_enabled%           - Whether void bin is enabled
+# %cyuclear_bin_open%              - Whether void bin is currently open
+# %cyuclear_bin_always_open%       - Whether void bin is permanently open
+# %cyuclear_bin_stacked%           - Whether void bin merges stacked items
+# %cyuclear_bin_countdown%         - Remaining void bin open seconds
+# %cyuclear_bin_countdown_text%    - Formatted remaining void bin open time
+# %cyuclear_bin_claim_cooldown%    - Player's remaining claim cooldown seconds
+# %cyuclear_bin_has_items%         - Whether void bin currently holds items
+# %cyuclear_bin_item_types%        - Unique item types currently in void bin
+# %cyuclear_candidate_index%       - Whether active chunk index is enabled
+# %cyuclear_candidate_chunks%      - Current candidate chunk count
+# %cyuclear_chunk_x%               - Player's current chunk X coordinate
+# %cyuclear_chunk_z%               - Player's current chunk Z coordinate
+# %cyuclear_chunk_world%           - Player's current world name
+# %cyuclear_chunk_state%           - Current chunk health or hotspot state
+# %cyuclear_chunk_is_hotspot%      - Whether current chunk is a hotspot
+# %cyuclear_chunk_is_breaker%      - Whether current chunk is under emergency breaker
+# %cyuclear_chunk_triggers%        - Total overload triggers in current chunk
+# %cyuclear_chunk_cleaned_total%   - Historical cleaned total in current chunk
+# %cyuclear_hotspots_total%        - Total active hotspot chunks server-wide
+# %cyuclear_hotspots_breakers%     - Total emergency breaker chunks server-wide
+# %cyuclear_has_breakers%          - Whether any breaker chunk exists server-wide
+# %cyuclear_profile%               - Current performance throughput profile
+# %cyuclear_scan_chunks_per_tick%  - Max chunks processed per tick
+# %cyuclear_scan_budget_millis%    - Max scan time budget per tick (ms)
+# %cyuclear_items_enabled%         - Whether item cleanup module is enabled
+# %cyuclear_entities_enabled%      - Whether entity cleanup module is enabled
+# %cyuclear_realtime_enabled%      - Whether realtime spawn throttle is enabled
+# %cyuclear_recovery_enabled%      - Whether recovery center is enabled
+# %cyuclear_cluster_enabled%       - Whether cross-server cluster sync is enabled
+# %cyuclear_cluster_active%        - Whether cluster connection is active
+# %cyuclear_heuristics_enabled%    - Whether smart mob protection is enabled
+# %cyuclear_rules_total%           - Total active rules count
+# %cyuclear_rules_items%           - Active item rules count
+# %cyuclear_rules_entities%        - Active entity rules count
+# %cyuclear_platform%              - Current server platform
+# %cyuclear_version%               - Plugin version
+# %cyuclear_config_version%        - Internal config schema version
+
+# Internal config version, do not modify manually
+config-version: 151
+config-layout: 8
+
+# Master cleanup switch: off by default on first install; review rules then set true and run /cc reload
+enabled: false
+
+# Plugin UI and message language: zh_cn (Simplified Chinese) / en_us (English) / auto
+# Switch anytime in-game via /cc lang <zh_cn|en_us|auto> [--files]
+language: "en_us"
+
+# Check for new plugin versions on startup (does not affect runtime)
+update-check: true
+
+cleanup:
+  # Scheduled cleanup interval (seconds)
+  interval-seconds: 600
+  # Pre-cleanup warning countdown timestamps (seconds, descending)
+  warning-times: [60, 30, 10, 3]
+  # Countdown warning notification channels
+  warning-output:
+    # Public chat broadcast
+    chat: true
+    # Bottom ActionBar notification
+    actionbar: false
+    # Top BossBar countdown
+    bossbar: false
+    # BossBar color: PINK / BLUE / RED / GREEN / YELLOW / PURPLE / WHITE
+    bossbar-color: BLUE
+    # BossBar style: SOLID / SEGMENTED_6 / SEGMENTED_10 / SEGMENTED_12 / SEGMENTED_20
+    bossbar-style: SOLID
+
+performance:
+  # Throughput profile: CONSERVATIVE / BALANCED / FAST / EXTREME
+  profile: "FAST"
+  scan:
+    # Max chunks processed per tick: higher cleans faster with higher peak CPU
+    max-chunks-per-tick: 600
+    # Max time budget per tick (ms): overflows spread automatically across next ticks
+    max-millis-per-tick: 15
+  candidate-index:
+    # Active chunk index: prioritizes chunks with players and active entities, skipping empty areas
+    enabled: true
+    # Run a full scan across all loaded chunks every N cycles
+    full-scan-every-cycles: 6
+  folia:
+    # Folia max concurrent region tasks
+    max-active-region-tasks: 1024
+    # Folia max chunks dispatched per tick
+    dispatch-chunks-per-tick: 1024
+  stats:
+    # Console cleanup summary stats
+    detail: true
+    # Record and log per-stage timings
+    stage-timing: false
+
+audit:
+  # Print cleanup reason leaderboard to console after each run
+  enabled: true
+  # Maximum leaderboard lines printed
+  max-lines: 30
+
+recovery:
+  # Recovery center: snapshots cleared items for one-click admin restoration
+  enabled: false
+  capture:
+    # Capture drops cleared by scheduled cleanups
+    scheduled: true
+    # Capture drops cleared by manual /cc items or /cc all
+    manual: true
+    # Capture drops cleared by emergency panic cleanups
+    panic: false
+  # Maximum snapshot entries per run (0 for unlimited)
+  max-entries-per-run: 256
+  # Snapshot retention duration (hours), pruned automatically on expiry
+  expire-hours: 72
+  # Maximum recent cleanup runs retained
+  recent-limit: 50
+
+emergency:
+  # Lightweight sweep when chunks load: useful for dense entity areas
+  chunk-load-sweep: false
+  # Lightweight sweep when chunks unload: prevents leftover buildup
+  chunk-unload-sweep: false
+
+worlds:
+  # World filter mode: blacklist (skip listed worlds) / whitelist (clean only listed worlds)
+  mode: "blacklist"
+  # Target world names; supports "*" or "all" for all worlds
+  list:
+    - "test_world"
+
+teleport:
+  # Admin hotspot teleport landing protection
+  landing-protection:
+    # Enable temporary invulnerability after teleporting to a hotspot chunk
+    enabled: true
+    # Invulnerability duration (seconds)
+    duration-seconds: 5
+    # Notify admin when environmental damage is blocked
+    notify: true
+  # Pre-teleport origin memory
+  back:
+    # Allow /cc back to return to the pre-teleport location
+    enabled: true
+    # Origin retention duration (seconds; 0 keeps until quit)
+    timeout-seconds: 300
+
+# Single-chunk local cleanup (/cc here)
+here-cleanup:
+  # Enable /cc here command
+  enabled: true

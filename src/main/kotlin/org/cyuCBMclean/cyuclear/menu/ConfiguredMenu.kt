@@ -22,11 +22,52 @@ class ConfiguredMenu(
 
     fun item(symbol: Char, player: Player): ItemStack? = items[symbol]?.render(player)
 
+    fun item(symbol: Char, player: Player, hasPrev: Boolean, hasNext: Boolean): ItemStack? {
+        val template = items[symbol] ?: return null
+        if (!template.shouldShow(hasPrev, hasNext)) {
+            return items['#']?.render(player)
+        }
+        return template.render(player)
+    }
+
+    fun renderSlot(
+        symbol: Char,
+        player: Player,
+        hasPrev: Boolean = false,
+        hasNext: Boolean = false,
+        page: Int = 1,
+        pages: Int = 1
+    ): ItemStack? {
+        val item = item(symbol, player, hasPrev, hasNext) ?: return null
+        return applyPagePlaceholders(item, page, pages)
+    }
+
+    fun drawInto(
+        inventory: org.bukkit.inventory.Inventory,
+        player: Player,
+        hasPrev: Boolean = false,
+        hasNext: Boolean = false,
+        page: Int = 1,
+        pages: Int = 1
+    ) {
+        for ((row, line) in layout.withIndex()) {
+            for (column in 0 until minOf(9, line.length)) {
+                val symbol = line[column]
+                if (symbol == '*' || symbol == ' ') continue
+                val item = renderSlot(symbol, player, hasPrev, hasNext, page, pages) ?: continue
+                inventory.setItem(row * 9 + column, item)
+            }
+        }
+    }
+
     fun actions(symbol: Char): List<String> = buttonActions[symbol] ?: emptyList()
 
     fun dispatch(player: Player, slot: Int, bindings: MenuActionBindings): Boolean {
         val symbol = symbolAt(slot) ?: return false
         if (symbol == '*') return false
+        val hasPrev = bindings.hasPrev
+        val hasNext = bindings.hasNext
+        if (items[symbol]?.shouldShow(hasPrev, hasNext) == false) return false
         val actions = actions(symbol)
         if (actions.isEmpty()) return false
         MenuActionExecutor.execute(player, actions, bindings)
@@ -39,10 +80,41 @@ class ConfiguredMenu(
     }
 
     companion object {
+        internal fun applyPagePlaceholders(item: ItemStack, page: Int, pages: Int): ItemStack {
+            val meta = item.itemMeta ?: return item
+            val pageText = page.coerceAtLeast(1).toString()
+            val pagesText = pages.coerceAtLeast(1).toString()
+            var changed = false
+            if (meta.hasDisplayName()) {
+                val current = meta.displayName
+                if (current.contains("{page}") || current.contains("{pages}") || current.contains("{total}")) {
+                    meta.setDisplayName(
+                        current.replace("{page}", pageText)
+                            .replace("{pages}", pagesText)
+                            .replace("{total}", pagesText)
+                    )
+                    changed = true
+                }
+            }
+            val lore = meta.lore
+            if (lore != null && lore.any { it.contains("{page}") || it.contains("{pages}") || it.contains("{total}") }) {
+                meta.lore = lore.map {
+                    it.replace("{page}", pageText)
+                        .replace("{pages}", pagesText)
+                        .replace("{total}", pagesText)
+                }
+                changed = true
+            }
+            if (changed) item.itemMeta = meta
+            return item
+        }
+
         fun load(path: String): ConfiguredMenu {
             val plugin = Cyuclear.instance
             val file = File(plugin.dataFolder, path)
-            if (!file.exists()) plugin.saveResource(path.replace('\\', '/'), false)
+            if (!file.exists()) {
+                org.cyuCBMclean.cyuclear.config.LocaleResources.saveLocalizedResource(path.replace('\\', '/'), file)
+            }
             val config = YamlConfiguration.loadConfiguration(file)
             val layout = config.getStringList("layout").take(6).map { it.padEnd(9).take(9) }
                 .ifEmpty { listOf("         ") }

@@ -1,25 +1,26 @@
 # 欢迎使用 CyuClear
-# MineBBS: https://www.minebbs.com/
-# QQ群聊：331910315
-#
-# --- 配置文件 ---
-# config.yml   - 清理周期、性能、审计、恢复中心、紧急保护、世界范围
-# rules.yml    - 掉落物、实体、实时清理与区块限制
-# areas.yml    - 世界与区域独立清理、回收和投放规则
-# storage.yml  - 跨服同步、Redis 与 MySQL
-# void-bin.yml - 虚空垃圾桶、入桶规则与领取设置
-# sounds.yml   - 提示音效
-# lang/        - 双语语言文件（zh_cn.yml / en_us.yml）
-# menu/        - 菜单布局
+# CyuCloud 资源站: https://nexu.cyucloud.cn/
+# MineBBS: https://www.minebbs.com/members/hansoffice.59149/
+# QQ群聊: 331910315
 #
 # --- 权限节点 ---
 # cyuclear.use         - 允许使用 /cc bin 打开虚空垃圾桶
 # cyuclear.bin.deposit - 允许向虚空垃圾桶手动投放暂存物品
 # cyuclear.admin       - 允许重载 / 手动清理 / 预演 / 管理与排查指令
 #
+# --- 主要文件 ---
+# config.yml   - 清理周期、性能、审计、恢复记录、紧急保护、世界范围
+# rules.yml    - 掉落物、实体、实时清理与区块限制
+# areas.yml    - 世界与区域独立清理、回收和投放规则
+# storage.yml  - 跨服同步、Redis 与 MySQL
+# void-bin.yml - 虚空垃圾桶、入桶规则与领取设置
+# sounds.yml   - 提示音效
+# lang/        - 双语语言文件（zh_cn.yml / en_us.yml）
+# menus/       - 菜单布局
+#
 # --- PlaceholderAPI 变量 ---
 # %cyuclear_enabled%               - 配置总开关状态
-# %cyuclear_active%                - 自动清理任务是否处于运行调度中
+# %cyuclear_active%                - 自动清理任务是否处于正在运行
 # %cyuclear_interval_seconds%      - 自动清理间隔 (秒)
 # %cyuclear_countdown%             - 距离下次清理剩余秒数
 # %cyuclear_countdown_text%        - 距离下次清理剩余时间格式化文本
@@ -54,39 +55,42 @@
 # %cyuclear_chunk_world%           - 当前脚下世界名称
 # %cyuclear_chunk_state%           - 当前区块健康状态或热点标识
 # %cyuclear_chunk_is_hotspot%      - 当前区块是否为高负载热点
-# %cyuclear_chunk_is_breaker%      - 当前区块是否处于熔断拦截中
+# %cyuclear_chunk_is_breaker%      - 当前区块是否处于紧急拦截中
 # %cyuclear_chunk_triggers%        - 当前区块累计超载触发次数
 # %cyuclear_chunk_cleaned_total%   - 当前区块历史清理总量
 # %cyuclear_hotspots_total%        - 全服活跃热点区块总数
-# %cyuclear_hotspots_breakers%     - 全服熔断状态区块总数
-# %cyuclear_has_breakers%          - 全服是否存在熔断超载区块
-# %cyuclear_profile%               - 当前吞吐性能档位
+# %cyuclear_hotspots_breakers%     - 全服紧急拦截状态区块总数
+# %cyuclear_has_breakers%          - 全服是否存在紧急拦截区块
+# %cyuclear_profile%               - 当前性能档位
 # %cyuclear_scan_chunks_per_tick%  - 单 Tick 最大处理区块数
 # %cyuclear_scan_budget_millis%    - 单 Tick 最大扫描时间预算 (毫秒)
 # %cyuclear_items_enabled%         - 掉落物清理模块是否启用
 # %cyuclear_entities_enabled%      - 实体清理模块是否启用
 # %cyuclear_realtime_enabled%      - 实时高频生成拦截是否启用
-# %cyuclear_recovery_enabled%      - 误清恢复中心是否启用
+# %cyuclear_recovery_enabled%      - 误清恢复功能是否启用
 # %cyuclear_cluster_enabled%       - 跨服集群同步是否启用
-# %cyuclear_cluster_active%        - 跨服通信连接是否激活
-# %cyuclear_heuristics_enabled%    - 启发式免死保护是否启用
+# %cyuclear_cluster_active%        - 跨服连接是否激活
+# %cyuclear_heuristics_enabled%    - 智能免死保护是否启用
 # %cyuclear_rules_total%           - 生效规则总条数
 # %cyuclear_rules_items%           - 掉落物规则条数
 # %cyuclear_rules_entities%        - 实体规则条数
 # %cyuclear_platform%              - 当前运行服务端平台
 # %cyuclear_version%               - 插件版本
-# %cyuclear_config_version%        - 配置架构版本
+# %cyuclear_config_version%        - 配置版本
 
 # 配置文件内部版本，请勿手动修改
-config-version: 147
-config-layout: 7
+config-version: 151
+config-layout: 8
 
 # 清理核心总开关：首次安装默认关闭，配置核对完毕后改为 true 并执行 /cc reload 启动
 enabled: false
 
-# 插件界面与提示语言：zh_cn (简体中文) / en_us (English)
-# 支持在游戏内通过 /cc lang <zh_cn|en_us> 随时切换
+# 插件界面与提示语言：zh_cn (简体中文) / en_us (English) / auto (跟随系统)
+# 支持在游戏内通过 /cc lang <zh_cn|en_us|auto> [--files] 随时切换
 language: "zh_cn"
+
+# 开服检查更新（仅向资源站查询最新版本号，不影响插件运行）
+update-check: true
 
 cleanup:
   # 自动定时清理周期 (秒)
@@ -120,7 +124,7 @@ performance:
     # 每隔多少轮局部清理执行一次全服所有已加载区块的深度全量巡检
     full-scan-every-cycles: 6
   folia:
-    # Folia 异步多线程并发区域调度上限
+    # Folia 多线程同时处理的区块任务上限
     max-active-region-tasks: 1024
     # Folia 每 Tick 最大分发区块数
     dispatch-chunks-per-tick: 1024

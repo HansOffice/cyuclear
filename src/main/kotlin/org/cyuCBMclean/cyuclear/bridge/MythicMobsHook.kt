@@ -14,14 +14,19 @@ object MythicMobsHook {
         val getInternalNameMethod: Method
     )
 
+    private const val PROBE_RETRY_MS = 10_000L
+
     @Volatile
     private var api: Api? = null
     @Volatile
-    private var unavailable: Boolean = false
+    private var incompatible: Boolean = false
+    @Volatile
+    private var nextProbeAt: Long = 0L
 
     fun reset() {
         api = null
-        unavailable = false
+        incompatible = false
+        nextProbeAt = 0L
     }
 
     fun isAvailable(): Boolean {
@@ -50,18 +55,21 @@ object MythicMobsHook {
     }
 
     private fun resolveApi(): Api? {
-        if (unavailable) return null
         api?.let { return it }
+        if (incompatible) return null
+        val now = System.currentTimeMillis()
+        if (now < nextProbeAt) return null
         if (!isPluginEnabled()) {
-            unavailable = true
+            nextProbeAt = now + PROBE_RETRY_MS
             return null
         }
 
         synchronized(this) {
             api?.let { return it }
+            if (incompatible) return null
             val resolved = createApi()
             if (resolved == null) {
-                unavailable = true
+                incompatible = true
                 return null
             }
             api = resolved
